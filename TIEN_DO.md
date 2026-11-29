@@ -1,6 +1,6 @@
 # Tiến độ dự án — TikTok Content Agent
 
-_Cập nhật: 26/11/2026_
+_Cập nhật: 29/11/2026_
 
 ## 🔄 Lệnh cập nhật VPS (sao chép và dán vào Termius)
 
@@ -126,7 +126,27 @@ Xây agent tự động cho kênh TikTok ngách **tuổi thơ, kỷ niệm gia �
 - **`/kehoach` hỏi chọn nhân vật bằng ảnh trước:** chưa có ảnh nhân vật → bot hướng dẫn gửi ảnh (chú thích tên – vai) hoặc bấm "✨ Để AI tự tạo nhân vật"; đã có ảnh → lập kế hoạch với đúng các nhân vật đó
 - Đã kiểm thử trong Docker (căn thời gian, phụ đề, bản nghe thử, đổi nhạc/giọng, dùng lại giọng đã duyệt khi ghép) và thử edge-tts thật với giọng tiếng Việt
 
-### 📌 Tóm tắt thay đổi hôm nay (26/11/2026) — Lời răn dạy: chọn thời lượng, giọng AI theo mô tả, duyệt nhạc; mô tả font từng phần
+### 📌 Tóm tắt thay đổi hôm nay (29/11/2026) — Sửa lời đọc, chọn độ dài cho cả 3 chủ đề, gửi nhạc qua Telegram dùng ngay
+- **Yêu cầu của chủ kênh:**
+  - Chủ đề 3: thêm nút sửa kịch bản, dán trực tiếp lời đọc đã sửa; lời đọc cần sâu sắc, từng trải để người nghe chiêm nghiệm.
+  - Sau khi chọn loại kịch bản vẫn chưa thấy bước chọn thời lượng.
+  - Chưa đổi được nhạc nền; muốn tải nhạc qua Telegram để agent nhận và dùng.
+- **Đã làm (PR #44):**
+  - **Chọn độ dài trước khi viết, cả 3 chủ đề:**
+    - Chủ đề 1–2: 2–6 cảnh × 8 giây (`/kichban 2 4`); kịch bản, thoại, prompt clip và viết lại theo đúng số cảnh.
+    - Chủ đề 3: 30 giây – 2 phút như trước.
+    - `/trangthai` có dòng **🔖 Phiên bản** để kiểm tra VPS đang chạy bản nào. Lý do chủ kênh không thấy bước thời lượng: nhiều khả năng VPS chưa chạy bản PR #43.
+  - **✏️ Sửa lời đọc (chủ đề 3):**
+    - Bot gửi lời đọc hiện tại để chép; chủ kênh trả lời bằng lời đã sửa thì bot dùng **nguyên văn** (bỏ số thứ tự, tự tách câu).
+    - Ở bước giọng hoặc nhạc, bot đọc lại và gửi nghe thử ngay.
+    - Bộ viết được yêu cầu giọng văn người từng trải: hình ảnh đời thường cụ thể, những điều chỉ hiểu khi đã muộn, không khẩu hiệu.
+  - **Nhạc nền:**
+    - Gửi file nhạc (hoặc trả lời đúng tin nhạc) thì bot thêm vào thư viện và **dùng ngay** cho video đang chờ nhạc, kèm bản nghe thử mới. Video chủ đề 3 chưa tới bước nhạc thì giữ bài cho bước đó.
+    - Thêm **📚 Chọn trong thư viện** và **📤 Tải bài mới** cho cả 3 chủ đề.
+    - Bot không tự sáng tác nhạc.
+- **Kiểm thử:** thêm `test_round5` (24 kiểm tra); sửa `test_topic`, `test_approval` theo luồng mới. PR #44 tự merge khi cả 16 bộ test đạt.
+
+### 📌 Tóm tắt thay đổi 26/11/2026 — Lời răn dạy: chọn thời lượng, giọng AI theo mô tả, duyệt nhạc; mô tả font từng phần
 - **Yêu cầu của chủ kênh:**
   - Chủ đề 3: chọn thời lượng trước khi viết.
   - Mô tả giọng đọc bằng lời và nghe thử, không chỉ chỉnh tốc độ và độ trầm của giọng cũ.
@@ -415,13 +435,13 @@ Xây agent tự động cho kênh TikTok ngách **tuổi thơ, kỷ niệm gia �
 
 ## 📋 Các bước cần cấu hình tiếp
 
-1. **Cập nhật VPS** sau khi PR #43 merge (lệnh đầu file). Kiểm tra `.env` trên VPS có `GEMINI_API_KEY` để dùng ảnh nền và giọng AI theo mô tả.
+1. **Cập nhật VPS** sau khi PR #44 merge (lệnh đầu file) → `/trangthai` phải thấy **🔖 Phiên bản: 29/11/2026 · …**. Kiểm tra `.env` trên VPS có `GEMINI_API_KEY` để dùng ảnh nền và giọng AI theo mô tả.
 2. `/font` → chọn font cho chữ đầu video, phụ đề, câu kết (xem ảnh minh hoạ).
 3. `/giong` → kiểm tra đang chọn **Khớp giọng nhân vật**.
 4. `/nhac` → có ít nhất 1 bài nhạc nền không bản quyền.
 5. `/doithu` → cập nhật kênh đối thủ nếu cần → **🔄 Lập kế hoạch mới** → duyệt.
 6. **Ảnh mẫu hiện đại:** `/nhanvat 2` → tạo ảnh từng người → gửi ảnh chú thích `2 Ông`, `2 Bà`…
-7. **Làm trọn 1 video mỗi chủ đề:** `/kichban 1` (ký ức) và `/kichban 2` (gia đình) → duyệt kịch bản → duyệt nhạc → duyệt chữ → chọn tạo tay/tự động; `/kichban 3` → chọn thời lượng → duyệt kịch bản → ảnh nền → chữ → giọng (thử ✍️ Mô tả giọng) → nhạc → video.
+7. **Làm trọn 1 video mỗi chủ đề:** `/kichban 1` (ký ức) và `/kichban 2` (gia đình) → chọn số cảnh → duyệt kịch bản → duyệt nhạc → duyệt chữ → chọn tạo tay/tự động; `/kichban 3` → chọn thời lượng → (✏️ Sửa lời đọc nếu muốn) → duyệt kịch bản → ảnh nền → chữ → giọng (thử ✍️ Mô tả giọng) → nhạc → video.
    - Tạo tay: ưu tiên **🎞 Kéo dài** → Đoạn 1 dán prompt đầy đủ (thêm ảnh nhân vật ở Ingredients), đoạn sau bấm Extend và dán prompt kéo dài → tải toàn bộ video → trả lời tin **📥 Gửi video kéo dài**.
 8. **Đánh giá video:** ảnh bìa có chữ thông điệp; nhạc liền từ đầu đến cuối; câu kết ở đoạn cuối; giọng mỗi nhân vật giữ nguyên qua các clip; nhân vật giống nhau → gửi nhận xét cho Claude.
 9. **TikTok:** trên video đã duyệt bấm **🔁 Đăng lại TikTok** → đọc trạng thái bot báo → sửa theo gợi ý (kết nối lại `/tiktok`, thêm tài khoản vào Sandbox, đăng/xoá bớt bản nháp).
