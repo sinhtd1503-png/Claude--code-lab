@@ -358,20 +358,40 @@ def choose_duration(sec: int, mid: int | None) -> dict:
                  next_step={"action": "script", "topic": "loiday", "sec": sec})
 
 
+def length_msg(topic: str) -> dict:
+    """Topics 1–2: how long the video is = how many 8-second clips (scenes) the script has."""
+    tn = next(k for k, v in TOPICS.items() if v == topic)
+    cur = scenes_count()
+    row = [(f"{'✓ ' if k == cur else ''}{k} cảnh ≈ {k * CLIP_SEC}s", f"lk:{tn * 10 + k}") for k in range(2, 7)]
+    return msg(f"{TOPIC_LABEL[topic]} – <b>chọn độ dài video</b>\nMỗi cảnh là 1 clip {CLIP_SEC} giây; kịch bản, thoại và số "
+               f"prompt clip viết đúng theo số cảnh này. Gõ nhanh: <code>/kichban {tn} 4</code>.", kb(row[:3], row[3:]))
+
+
+def choose_length(n: int, mid: int | None) -> dict:
+    tn, k = divmod(n, 10)
+    topic = TOPICS.get(tn)
+    if topic not in ("kyuc", "giadinh") or not 2 <= k <= 6:
+        return reply(clear_buttons(mid))
+    return reply(clear_buttons(mid), msg(f"⏳ Đang viết kịch bản {TOPIC_LABEL[topic]} – {k} cảnh ≈ {k * CLIP_SEC}s "
+                                         "(khoảng 1 phút)…"),
+                 next_step={"action": "script", "topic": topic, "scenes": k})
+
+
 def choose_topic(n: int, mid: int | None) -> dict:
     topic = TOPICS.get(n)
     if not topic:
         return reply(clear_buttons(mid))
     if topic == "loiday":
         return reply(clear_buttons(mid), duration_msg())
-    return reply(clear_buttons(mid), msg(f"⏳ Đang viết kịch bản {TOPIC_LABEL[topic]} (khoảng 1 phút)…"),
-                 next_step={"action": "script", "topic": topic})
+    return reply(clear_buttons(mid), length_msg(topic))
 
 
 def kichban_cmd(text: str) -> dict:
-    m = re.search(r"\b([123])\b(?:\s+(\d{2,3}))?", text.partition(" ")[2])
+    m = re.search(r"\b([123])\b(?:\s+(\d{1,3}))?", text.partition(" ")[2])
     if m and m.group(1) == "3" and m.group(2):
         return choose_duration(int(m.group(2)), None)
+    if m and m.group(2) and 2 <= int(m.group(2)) <= 6:
+        return choose_length(int(m.group(1)) * 10 + int(m.group(2)), None)
     if m:
         return choose_topic(int(m.group(1)), None)
     if ask_topic():
@@ -606,8 +626,60 @@ def wisdom_script_messages(cid: int, item: dict) -> list[dict]:
               f"📣 <b>Caption:</b> {esc(item['caption'])}", "",
               "👉 Duyệt kịch bản → duyệt <b>ảnh nền</b> → duyệt <b>chữ & phụ đề</b> → duyệt <b>giọng đọc</b> → duyệt "
               "<b>nhạc nền</b> → bot dựng video (không cần tạo clip). Muốn sửa lời: <b>Trả lời (Reply)</b> tin này và gõ góp ý."]
-    return long_msg("\n".join(lines), kb([("✅ Duyệt kịch bản", f"sa:{cid}")],
+    return long_msg("\n".join(lines), kb([("✅ Duyệt kịch bản", f"sa:{cid}"), ("✏️ Sửa lời đọc", f"we:{cid}")],
                                          [("🔄 Viết bản khác", f"sr:{cid}"), ("❌ Bỏ", f"sx:{cid}")]))
+
+
+WISDOM_EDITABLE = ("script_review", "image_review", "font_review", "voice_review", "music_review")
+
+
+def wisdom_edit_msg(cid: int) -> list[dict]:
+    """The current reading text, ready to copy, edit and paste back as a reply."""
+    item = DB_.get_content(cid)
+    if not item or not is_wisdom(item["script"]) or item["status"] not in WISDOM_EDITABLE:
+        return [msg(f"#{cid} không còn sửa lời đọc được (đã dựng video). Bấm 🔁 Làm lại ảnh/chữ/giọng để quay lại.")]
+    text = "\n".join(s["narration"] for s in item["script"]["scenes"])
+    head = msg(f"✏️ <b>#{cid} · Sửa lời đọc</b> [SUA:{cid}]\n1) Chạm vào khung dưới để <b>sao chép</b> lời đọc hiện tại.\n"
+               "2) Sửa theo ý (thêm, bớt, đổi câu). <b>Mỗi dòng là một câu đọc</b> và một dòng phụ đề.\n"
+               "3) <b>Trả lời (Reply) tin NÀY</b> bằng toàn bộ lời đọc đã sửa.\n"
+               "Bot dùng nguyên văn lời bạn dán (không viết lại). Ở bước giọng/nhạc, bot đọc lại và gửi nghe thử ngay.")
+    return [head] + [msg(f"<code>{code_esc(part)}</code>") for part in split_text(text)]
+
+
+def parse_reading(text: str) -> list[str]:
+    """Pasted reading text → lines: one per line (numbering/bullets removed); a single paragraph is split by sentence."""
+    lines = [re.sub(r"^\s*(?:\d{1,2}[.)]|[-•*–])\s*", "", ln).strip() for ln in text.replace("\r", "").split("\n")]
+    lines = [ln for ln in lines if ln]
+    if len(lines) == 1 and len(lines[0].split()) > 25:
+        lines = [x.strip() for x in re.split(r"(?<=[.!?…])\s+", lines[0]) if x.strip()]
+    return lines
+
+
+def apply_wisdom_edit(cid: int, text: str) -> dict:
+    lines = parse_reading(text)
+    with LOCK:
+        item = DB_.get_content(cid)
+        if not item or not is_wisdom(item["script"]) or item["status"] not in WISDOM_EDITABLE:
+            return reply(msg(f"#{cid} không còn sửa lời đọc được."))
+        if len(lines) < 2 or sum(len(x.split()) for x in lines) < 12:
+            return reply(msg("⚠️ Lời đọc quá ngắn. Hãy dán toàn bộ lời đọc, mỗi câu một dòng."))
+        sc = item["script"]
+        sc["scenes"] = [{"narration": ln} for ln in lines]
+        sc["hook"] = lines[0]
+        sc["edited_by_owner"] = True
+        DB_.update_content(cid, script=sc)
+        status = item["status"]
+    words = sum(len(x.split()) for x in lines)
+    target = int(item["idea"].get("target_sec") or wcfg().get("target_sec", 60))
+    note = (f"✅ Đã lưu lời đọc bạn sửa: {len(lines)} câu, {words} từ ≈ {words / 2.3:.0f} giây đọc chậm "
+            f"(thời lượng chọn: {target} giây).")
+    if status == "voice_review":
+        return reply(msg(note + " ⏳ Đang đọc lại…"), next_step={"action": "wvoice", "id": cid})
+    if status == "music_review":
+        return reply(msg(note + " ⏳ Đang đọc lại và ghép nhạc…"), next_step={"action": "wmusicstep", "id": cid})
+    if status == "script_review":
+        return reply(msg(note), script_messages(cid))
+    return reply(msg(note + " Bot sẽ đọc lời mới ở bước giọng đọc."))
 
 
 def script_messages(cid: int) -> list[dict]:
@@ -616,7 +688,9 @@ def script_messages(cid: int) -> list[dict]:
     if is_wisdom(sc):
         return wisdom_script_messages(cid, item)
     day = "" if topic_of(idea) != "kyuc" else f" · Ngày {idea.get('day', '?')}/{PLAN_DAYS}"
-    lines = [f"📝 <b>Kịch bản #{cid}</b> · {TOPIC_LABEL[topic_of(idea)]}{day} · <i>{esc(idea.get('theme', ''))}</i>",
+    ns = len(sc.get("scenes") or [])
+    lines = [f"📝 <b>Kịch bản #{cid}</b> · {TOPIC_LABEL[topic_of(idea)]}{day} · {ns} cảnh ≈ {ns * CLIP_SEC}s · "
+             f"<i>{esc(idea.get('theme', ''))}</i>",
              f"<b>{esc(sc['title'])}</b>", "", f"🎣 <b>Hook:</b> {esc(sc['hook'])}", ""]
     for i, s in enumerate(sc["scenes"], 1):
         lines.append(f"🎬 <b>Cảnh {i}</b> – {esc(s['visual_vi'])}")
@@ -801,7 +875,8 @@ def audio_message(cid: int) -> dict | None:
     item = DB_.get_content(cid)
     a = (item["script"] or {}).get("audio") or {}
     if a.get("mode") == "dialogue":
-        rows = [[("✅ Duyệt nhạc nền", f"ma:{cid}"), ("🎵 Đổi nhạc", f"am:{cid}")]]
+        rows = [[("✅ Duyệt nhạc nền", f"ma:{cid}"), ("🎵 Đổi nhạc", f"am:{cid}")],
+                [("📚 Chọn trong thư viện", f"ml:{cid}"), ("📤 Tải bài mới", f"mp:{cid}")]]
         if not a.get("preview") or not (DATA / a["preview"]).is_file():
             return msg(f"🎵 <b>#{cid} – Nhạc nền: thư viện đang trống.</b>\nGửi file nhạc mp3/m4a (không bản quyền) vào "
                        "đây, rồi bấm <b>🎵 Đổi nhạc</b> để nghe thử. Video cần nhạc nền xuyên suốt từ đầu đến cuối.",
@@ -859,7 +934,7 @@ def change_audio(cid: int, what: str) -> dict:
 
 
 def _write(idea: dict, bible: dict, patterns: list[str], feedback=None, previous=None) -> tuple[dict, str]:
-    n = scenes_count()
+    n = max(2, min(6, int(idea.get("scenes") or scenes_count())))
     script = series.write_script(topic_niche(topic_of(idea)), bible, idea, patterns, n, CLIP_SEC, owner_notes(),
                                  feedback=feedback, previous=previous).model_dump()
     script["scenes"] = script["scenes"][:n]
@@ -998,7 +1073,8 @@ def frequency_cmd(text: str) -> dict:
                                           [("4 ngày/lần", "tf:4"), ("Mỗi tuần", "tf:7")])))
 
 
-def next_script(scheduled: bool = False, topic: str | None = None, sec: int | None = None) -> dict:
+def next_script(scheduled: bool = False, topic: str | None = None, sec: int | None = None,
+                scenes: int | None = None) -> dict:
     topic = topic if topic in TOPIC_LABEL else None
     ask = ask_topic()
     with LOCK:
@@ -1018,7 +1094,7 @@ def next_script(scheduled: bool = False, topic: str | None = None, sec: int | No
             if ask and topic is None:
                 return reply(topic_choice_msg(daily=True))
     if topic == "giadinh":
-        return family_script()
+        return family_script(scenes)
     if topic == "loiday":
         return wisdom_script(sec)
     with LOCK:
@@ -1040,7 +1116,8 @@ def next_script(scheduled: bool = False, topic: str | None = None, sec: int | No
             return reply(msg("⏳ Đang viết kịch bản…"))
         BUSY.add(key)
     try:
-        idea = {**json.loads(row["idea"]), "plan_id": plan["id"], "plan_day_id": row["id"]}
+        idea = {**json.loads(row["idea"]), "plan_id": plan["id"], "plan_day_id": row["id"],
+                **({"scenes": int(scenes)} if scenes else {})}
         script, caption = _write(idea, fix_bible(plan["data"]["bible"]), plan["data"]["patterns"])
         with LOCK:
             cid = DB_.create_content(idea)
@@ -1053,14 +1130,14 @@ def next_script(scheduled: bool = False, topic: str | None = None, sec: int | No
         BUSY.discard(key)
 
 
-def family_script() -> dict:
+def family_script(scenes: int | None = None) -> dict:
     """Topic 2: no monthly plan — each time the next pillar, a situation the writer picks, never a repeat."""
     t = topics_cfg().get("giadinh") or {}
     pillars = t.get("pillars") or ["Gia đình"]
     with LOCK:
         svc = (S.raw.get("budget") or {}).get("services", {})
         BUDGET.ensure("claude", float(svc.get("claude", {}).get("est_script_usd", 0.15)),
-                      "Viết kịch bản chủ đề Gia đình.", resume={"action": "script", "topic": "giadinh"})
+                      "Viết kịch bản chủ đề Gia đình.", resume={"action": "script", "topic": "giadinh", "scenes": scenes})
         if "family" in BUSY:
             return reply(msg("⏳ Đang viết kịch bản…"))
         BUSY.add("family")
@@ -1069,7 +1146,8 @@ def family_script() -> dict:
         avoid = topic_titles("giadinh")
         plan = active_plan()
     try:
-        idea = {"topic": "giadinh", "open": True, "theme": pillars[k % len(pillars)], "avoid": avoid}
+        idea = {"topic": "giadinh", "open": True, "theme": pillars[k % len(pillars)], "avoid": avoid,
+                **({"scenes": int(scenes)} if scenes else {})}
         script, caption = _write(idea, family_bible(), (plan or {}).get("data", {}).get("patterns") or [])
         idea["title"] = script["title"]
         with LOCK:
@@ -1494,7 +1572,8 @@ def voice_review_msg(cid: int, note: str = "") -> dict:
            + (" — hệ thống tạo giọng AI mới theo mô tả và gửi nghe thử." if gemini_ok() else
               " (chưa có GEMINI_API_KEY: chỉ chỉnh được giọng nam/nữ, độ trầm và tốc độ)."))
     rows = [[("✅ Duyệt giọng đọc", f"na:{cid}")],
-            [("🎙 Giọng khác", f"nv:{cid}"), ("✍️ Mô tả giọng", f"vd:{cid}")]]
+            [("🎙 Giọng khác", f"nv:{cid}"), ("✍️ Mô tả giọng", f"vd:{cid}")],
+            [("✏️ Sửa lời đọc", f"we:{cid}")]]
     if a.get("preview") and (DATA / a["preview"]).is_file():
         return media("audio", DATA / a["preview"], cap[:1000], kb(*rows))
     return msg(cap + "\n⚠️ Chưa có bản nghe thử.", kb(*rows))
@@ -1579,10 +1658,12 @@ def wisdom_music_msg(cid: int, note: str = "") -> dict:
     cap = (f"🎵 <b>#{cid} · Bước 5/5 – duyệt nhạc nền</b> [NHAC:{cid}] ({a.get('total', 0):.0f}s, giọng + nhạc đúng như "
            f"video)\n🎵 Bài: <b>{music}</b>" + (f" · mức {lvl:+.0f} dB" if lvl else "") + f" · thư viện {n} bài\n"
            + (f"{note}\n" if note else "")
-           + "\nKhông ưng: <b>🎵 Bài khác</b>, <b>🔇 Không nhạc</b>, hoặc <b>✍️ Mô tả nhạc</b> / <b>Trả lời</b> tin này, vd "
-             "<i>piano chậm, sâu lắng, nhỏ hơn một chút</i>. Muốn bài mới: gửi file mp3 (không bản quyền) vào bot.")
+           + "\nKhông ưng: <b>🎵 Bài khác</b>, <b>📚 Chọn trong thư viện</b>, <b>🔇 Không nhạc</b>, <b>✍️ Mô tả nhạc</b> "
+             "(hoặc <b>Trả lời</b> tin này bằng mô tả, vd <i>piano chậm, sâu lắng, nhỏ hơn</i>), hoặc <b>📤 Tải bài mới</b>: "
+             "gửi file mp3 trả lời tin này — bot dùng ngay cho video.")
     rows = [[("✅ Duyệt nhạc & dựng video", f"wm:{cid}")],
-            [("🎵 Bài khác", f"nm:{cid}"), ("🔇 Không nhạc", f"mn:{cid}"), ("✍️ Mô tả nhạc", f"md:{cid}")]]
+            [("🎵 Bài khác", f"nm:{cid}"), ("🔇 Không nhạc", f"mn:{cid}"), ("✍️ Mô tả nhạc", f"md:{cid}")],
+            [("📚 Chọn trong thư viện", f"ml:{cid}"), ("📤 Tải bài mới", f"mp:{cid}")]]
     if a.get("preview") and (DATA / a["preview"]).is_file():
         return media("audio", DATA / a["preview"], cap[:1000], kb(*rows))
     return msg(cap + "\n⚠️ Chưa có bản nghe thử.", kb(*rows))
@@ -2887,12 +2968,78 @@ def receive_audio(body: dict) -> dict:
     if not ok:
         dst.unlink(missing_ok=True)
         return reply(msg("⚠️ Không đọc được file nhạc này. Hãy gửi file mp3 hoặc m4a."))
-    with LOCK:
-        w = DB_.conn.execute("SELECT id FROM content WHERE status='music_review' ORDER BY id DESC LIMIT 1").fetchone()
-    if w:  # a video is waiting for its music: let the owner hear it with the new track right away
-        return reply(msg(f"🎵 Đã thêm nhạc nền <b>{esc(dst.name)}</b>. Video #{w['id']} đang chờ duyệt nhạc:",
-                         kb([(f"🎧 Nghe thử #{w['id']} với bài này", f"mu:{w['id']}")])))
+    cid = music_target(str(body.get("reply_to_text") or ""))
+    if cid:
+        return apply_track(cid, rel(dst), f"🎵 Đã thêm <b>{esc(dst.name)}</b> vào thư viện và dùng cho video #{cid}.")
     return reply(msg(f"🎵 Đã thêm nhạc nền <b>{esc(dst.name)}</b>."), music_list())
+
+
+MUSIC_STEPS = ("music_review", "script_review", "image_review", "font_review", "voice_review")
+
+
+def music_target(ref: str) -> int | None:
+    """Which video an uploaded track is for: the one replied to, else the one waiting for its music, else a topic-3
+    video still before its music step."""
+    with LOCK:
+        m = re.search(r"\[(?:NHAC|GIONGDOC|SUA|CHU|ANH):(\d+)", ref) or re.search(r"#(\d+)", ref)
+        if m:
+            it = DB_.get_content(int(m.group(1)))
+            if it and it["status"] in MUSIC_STEPS:
+                return it["id"]
+        r = DB_.conn.execute("SELECT id FROM content WHERE status='music_review' ORDER BY id DESC LIMIT 1").fetchone()
+        if r:
+            return r["id"]
+        for r in DB_.conn.execute("SELECT id FROM content WHERE status IN ('script_review','image_review','font_review',"
+                                  "'voice_review') ORDER BY id DESC LIMIT 5").fetchall():
+            if is_wisdom(DB_.get_content(r["id"])["script"]):
+                return r["id"]
+    return None
+
+
+def apply_track(cid: int, track: str, head: str = "") -> dict:
+    """Use `track` (path relative to DATA, "" = no music) for video cid: preview right away at the music step,
+    otherwise remembered for its music step."""
+    with LOCK:
+        item = DB_.get_content(cid)
+    if not item or item["status"] not in MUSIC_STEPS:
+        return reply(msg(head or f"#{cid} không còn chọn nhạc được."))
+    pre = [msg(head)] if head else []
+    if item["status"] == "music_review":
+        if is_wisdom(item["script"]):
+            return reply(*pre, wisdom_music_step(cid, track or "none")["messages"])
+        prepare_music(cid, track)
+        return reply(*pre, audio_message(cid) or msg("⚠️ Chưa tạo được bản nghe thử."))
+    with LOCK:
+        sc = DB_.get_content(cid)["script"]
+        sc.setdefault("audio", {})["music"] = track
+        DB_.update_content(cid, script=sc)
+    return reply(*pre, msg(f"🎵 #{cid} sẽ dùng bài này ở bước duyệt nhạc nền."))
+
+
+def music_choices_msg(cid: int) -> dict:
+    tracks = music_tracks()
+    if not tracks:
+        return msg(f"🎵 Thư viện nhạc đang trống. Gửi file mp3/m4a (trả lời tin này) để dùng cho #{cid}. [NHAC:{cid}]")
+    rows = [[(f"🎵 {t.stem[:30]}", f"mc:{cid * 100 + i}")] for i, t in enumerate(tracks[:30])]
+    rows.append([("🔇 Không nhạc", f"mc:{cid * 100 + 99}")])
+    return msg(f"📚 <b>#{cid} · Chọn nhạc nền</b> [NHAC:{cid}] — bấm một bài để nghe thử với video. Muốn bài mới: gửi file "
+               "mp3 (không bản quyền) trả lời tin này.", kb(*rows))
+
+
+def upload_music_prompt(cid: int) -> dict:
+    return msg(f"📤 <b>#{cid} · Tải nhạc nền mới</b> [NHAC:{cid}]\n<b>Trả lời (Reply) tin này</b> bằng file nhạc (mp3/m4a, "
+               "dưới 20 MB, đính kèm dạng tệp hoặc âm thanh). Bot thêm vào thư viện và ghép thử với video ngay.\n"
+               "Chỉ dùng nhạc <b>không bản quyền</b> (YouTube Audio Library, Pixabay Music…).")
+
+
+def choose_track(n: int, mid: int | None) -> dict:
+    cid, i = divmod(n, 100)
+    if i == 99:
+        return reply(clear_buttons(mid), apply_track(cid, "")["messages"])
+    tracks = music_tracks()
+    if not 0 <= i < len(tracks):
+        return reply(clear_buttons(mid), music_choices_msg(cid))
+    return reply(clear_buttons(mid), apply_track(cid, rel(tracks[i]))["messages"])
 
 
 def music_list() -> dict:
@@ -3324,6 +3471,9 @@ def publish_status(cid: int) -> dict:
 
 # ====================================================================== commands
 
+APP_VERSION = "29/11/2026 · sửa lời đọc, chọn độ dài cả 3 chủ đề, gửi nhạc áp dụng ngay"
+
+
 def status_text() -> str:
     with LOCK:
         lp = latest_plan()
@@ -3332,7 +3482,7 @@ def status_text() -> str:
                                    "('script_review','music_review','font_review','image_review','voice_review','awaiting_clips','rendering',"
                                    "'video_review','post_failed') ORDER BY id").fetchall()
         rem = remaining_days()
-    lines = ["📊 <b>Tình trạng</b>", ""]
+    lines = ["📊 <b>Tình trạng</b>", f"🔖 Phiên bản: <code>{esc(APP_VERSION)}</code>", ""]
     lines.append(f"Kế hoạch: #KH{lp['id']} ({lp['status']}), còn {rem} ý tưởng chưa viết" if lp else "Kế hoạch: chưa có")
     today = dt.datetime.now(TZ).date()
     lines.append(f"Mỗi video: {scenes_count()} cảnh (≈ {scenes_count() * CLIP_SEC}s, /socanh để đổi)")
@@ -3558,6 +3708,7 @@ def tg_button(body: dict = BODY, x_worker_token: str = TOKEN) -> dict:
         "ce": lambda: choose_manual(n, mid, "extend"),
         "tp": lambda: choose_topic(n, mid),
         "ld": lambda: choose_duration(n, mid),
+        "lk": lambda: choose_length(n, mid),
         "ia": lambda: approve_wisdom_image(n, mid),
         "ir": lambda: reply(clear_buttons(mid), msg("⏳ Đang tạo ảnh khác…"), next_step={"action": "wimage", "id": n}),
         "ip": lambda: reply(clear_buttons(mid), msg("⏳ Đang lấy ảnh Pixabay…"),
@@ -3575,6 +3726,10 @@ def tg_button(body: dict = BODY, x_worker_token: str = TOKEN) -> dict:
                             next_step={"action": "wmusicstep", "id": n, "music": "none"}),
         "md": lambda: reply(describe_music_prompt(n)),
         "vd": lambda: reply(describe_voice_prompt(n)),
+        "we": lambda: reply(wisdom_edit_msg(n)),
+        "ml": lambda: reply(music_choices_msg(n)),
+        "mp": lambda: reply(upload_music_prompt(n)),
+        "mc": lambda: choose_track(n, mid),
         "fd": lambda: describe_font_prompt(n),
         "wm": lambda: approve_wisdom_music(n, mid),
         "va": lambda: publish(n, mid),
@@ -3672,6 +3827,8 @@ def tg_text(body: dict = BODY, x_worker_token: str = TOKEN) -> dict:
     ref, text = body.get("reply_to_text") or "", str(body.get("text", "")).strip()
     if m := re.search(r"\[GIONG:([\w-]+)\]", ref):
         return _safe(apply_voice, m.group(1), text)
+    if m := re.search(r"\[SUA:(\d+)\]", ref):
+        return _safe(apply_wisdom_edit, int(m.group(1)), text)
     if m := re.search(r"\[ANH:(\d+)\]", ref):
         return reply(msg("⏳ Đang tạo ảnh nền theo mô tả của bạn…"),
                      next_step={"action": "wimage", "id": int(m.group(1)), "extra": text})
@@ -3774,7 +3931,8 @@ def cont(body: dict = BODY, x_worker_token: str = TOKEN) -> dict:
         p = get_plan(int(n))
         return _safe(create_plan, body.get("feedback") or "Làm một kế hoạch khác hẳn.", p["data"] if p else None)
     if action == "script":
-        return _safe(next_script, False, body.get("topic"), int(body["sec"]) if body.get("sec") else None)
+        return _safe(next_script, False, body.get("topic"), int(body["sec"]) if body.get("sec") else None,
+                     int(body["scenes"]) if body.get("scenes") else None)
     if action == "wimage":
         return _safe(wisdom_image, int(n), str(body.get("extra") or "")[:1500], str(body.get("source") or "auto"))
     if action == "wvoice":
