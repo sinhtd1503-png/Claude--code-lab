@@ -270,7 +270,9 @@ Mỗi lần bạn bấm **Duyệt kịch bản**, hệ thống cập nhật mộ
      nên mọi clip đều cùng giọng, kể cả clip tạo tay. Bản nghe thử lúc duyệt kịch bản chính là âm thanh thành phẩm.
    - Tất cả được lưu trong `/opt/tiktok-agent/data/nhan_vat.yaml` (sửa bằng nano cũng được; cập nhật code không
      ghi đè). Giá trị ban đầu nằm ở mục `cast:` trong `config.yaml`.
-5. Gửi `/kichban` (hoặc chờ 07:00 sáng mai) → bot hỏi **chọn chủ đề**:
+5. Gửi `/kichban` (hoặc chờ 07:00 sáng mai) → bot hỏi **chọn chủ đề**, rồi **chọn độ dài** trước khi viết (chủ đề 1–2:
+   2–6 cảnh × 8 giây, gõ nhanh `/kichban 2 4`; chủ đề 3: 30 giây – 2 phút, gõ nhanh `/kichban 3 90`). Kiểm tra VPS đang
+   chạy bản nào: `/trangthai` → dòng **🔖 Phiên bản**.
    - **1️⃣ Ký ức tuổi thơ 8x 9x** — theo kế hoạch 30 ngày như trước.
    - **2️⃣ Gia đình – những điều dễ lãng quên** — tình huống gia đình ngày nay (bữa cơm, lời cảm ơn, thời gian bên
      ông bà, điện thoại…), nhắc nhở nhẹ nhàng để cả nhà xem và chia sẻ cho nhau. Không cần kế hoạch 30 ngày: mỗi lần
@@ -287,7 +289,10 @@ Mỗi lần bạn bấm **Duyệt kịch bản**, hệ thống cập nhật mộ
    - **3️⃣ Những lời răn dạy** — **không thoại nhân vật**: một **ảnh nền**, một **giọng đọc** đọc những lời nhắc nhở,
      triết lý sống về các mối quan hệ trong gia đình, **phụ đề chạy theo lời đọc**, nhạc nền nhẹ. **Không cần tạo clip
      trên Flow.** Bấm 3️⃣ → **chọn thời lượng** (30 giây / 45 giây / 1 phút / 90 giây / 2 phút; gõ nhanh
-     `/kichban 3 90`) → bài đọc được viết vừa đúng thời lượng đó. Sau khi duyệt kịch bản, bot hỏi duyệt lần lượt:
+     `/kichban 3 90`) → bài đọc được viết vừa đúng thời lượng đó, giọng văn của người từng trải để người nghe chiêm
+     nghiệm. Muốn tự sửa: bấm **✏️ Sửa lời đọc** → chép lời đọc bot gửi, sửa, rồi **Trả lời** tin đó bằng toàn bộ lời đã
+     sửa (mỗi dòng một câu) — bot dùng nguyên văn; nút này có cả ở bước giọng đọc (bot đọc lại ngay). Sau khi duyệt
+     kịch bản, bot hỏi duyệt lần lượt:
      1. **🖼 Ảnh nền** — hệ thống tự tạo (Gemini `gemini-2.5-flash-image` nếu có `GEMINI_API_KEY`, không thì ảnh miễn
         phí Pixabay). Không ưng: **🔄 Ảnh khác**, **✍️ Tự tạo (lấy prompt)**, **Trả lời** tin ảnh bằng **ảnh của bạn**,
         hoặc **Trả lời** bằng chữ **mô tả ảnh** muốn có. **Tạo ảnh tự động bị lỗi** → bot gửi tin **✋ Tạo ảnh nền
@@ -303,7 +308,8 @@ Mỗi lần bạn bấm **Duyệt kịch bản**, hệ thống cập nhật mộ
         người mẹ trẻ, dịu dàng, hơi nghẹn ngào*. Có `GEMINI_API_KEY`: hệ thống **tạo giọng AI mới** (Gemini TTS, 30
         giọng gốc + chỉ dẫn cách đọc) và gửi nghe thử (≈ $0.02/phút lời đọc, lần đầu hỏi duyệt ngân sách). Chưa có
         key: chỉ chỉnh được nam/nữ, độ trầm, tốc độ.
-     4. **🎵 Nhạc nền** (nghe giọng + nhạc đúng như video): **🎵 Bài khác**, **🔇 Không nhạc**, hoặc **✍️ Mô tả nhạc** →
+     4. **🎵 Nhạc nền** (nghe giọng + nhạc đúng như video): **🎵 Bài khác**, **📚 Chọn trong thư viện**, **🔇 Không
+        nhạc**, **📤 Tải bài mới** (gửi file mp3 trả lời tin đó → bot ghép thử ngay), hoặc **✍️ Mô tả nhạc** →
         **Trả lời** bằng mô tả, vd *piano chậm sâu lắng, nhỏ hơn* — bot chọn bài hợp nhất **trong thư viện nhạc của
         bạn** (theo tên file) và chỉnh mức to nhỏ. Bot không tự sáng tác nhạc: muốn bài mới, gửi file mp3 không bản
         quyền vào bot (đặt tên gợi tả, vd `piano buon.mp3`).
@@ -316,7 +322,9 @@ Mỗi lần bạn bấm **Duyệt kịch bản**, hệ thống cập nhật mộ
    Reply để góp ý. Bot ghi nhớ góp ý cho các kịch bản sau.
 6. **Bước 2/4 – duyệt nhạc nền:** bot gửi bản nghe thử (một bài chạy liền cả video, tắt dần ở cuối).
    **🎵 Đổi nhạc** để nghe bài khác, **✅ Duyệt nhạc nền** khi ưng. Thư viện trống: gửi file mp3 vào bot, bấm
-   **🎧 Nghe thử với bài này**. Muốn tả theo ý: **Trả lời** tin nhạc bằng mô tả, vd *nhạc piano buồn hơn*, *nhạc to
+   **🎧 Nghe thử với bài này**. **Gửi file nhạc bất kỳ lúc nào** (hoặc trả lời đúng tin nhạc nền): bot thêm vào thư viện
+   và **dùng ngay** cho video đang chờ nhạc (gửi nghe thử mới); video chủ đề 3 chưa tới bước nhạc thì được giữ cho bước
+   đó. Có thêm **📚 Chọn trong thư viện** và **📤 Tải bài mới**. Muốn tả theo ý: **Trả lời** tin nhạc bằng mô tả, vd *nhạc piano buồn hơn*, *nhạc to
    hơn một chút*, *bỏ nhạc* — bot chọn bài trong thư viện (theo tên file) và chỉnh mức nhạc cho video này.
 7. **Bước 3/4 – duyệt chữ:** bot gửi **ảnh minh hoạ** 3 phần chữ dựng y như video thật: chữ ảnh bìa (đầu video),
    phụ đề, câu kết (cuối video). Bấm **🔤 Font đầu / Font phụ đề / Font kết** để thử font khác (9 font đủ dấu tiếng

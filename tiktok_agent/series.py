@@ -303,6 +303,12 @@ def write_wisdom(niche: dict, idea: dict, target_sec: int, owner_notes: list[str
         "nghỉ). Cấu trúc: (1) hook chạm vào lòng người; (2) một hình ảnh đời thường ai cũng nhận ra; "
         "(3) sự thật ta hay quên; (4) một lời nhắc nhẹ nhàng để làm ngay hôm nay. Văn nói, giàu hình ảnh, không văn "
         "vẻ sáo rỗng, không giáo điều, không phán xét; xưng 'ta', 'chúng ta' hoặc nói trống.",
+        "GIỌNG VĂN: lời của một người đã đi qua nhiều năm tháng, nói chậm, điềm tĩnh, thấm thía — để người nghe dừng "
+        "lại chiêm nghiệm. Mỗi câu phải có sức nặng: một hình ảnh đời thường thật cụ thể (bát cơm nguội, chiếc ghế "
+        "trống, tiếng dép của mẹ ngoài hiên…), một nghịch lý hay một sự thật ta chỉ hiểu khi đã muộn, một câu lắng "
+        "đọng như lời đúc kết. Dùng cách nói tương phản, lặp nhịp nhẹ nhàng (\"Ngày nhỏ… Đến khi lớn…\"), câu ngắn xen "
+        "câu dài, có khoảng lặng. TRÁNH: khẩu hiệu, sáo rỗng (\"hãy luôn yêu thương\", \"gia đình là tất cả\"), giảng "
+        "giải, liệt kê, cảm thán dồn dập, từ Hán Việt khó hiểu.",
         "KHÔNG có thoại nhân vật, không tên nhân vật. Không trích dẫn hay gán câu nói cho danh nhân, tôn giáo hay sách "
         "cụ thể.",
         "Tránh trùng các video đã làm:\n<done>\n" + json.dumps(idea.get("avoid") or [], ensure_ascii=False) + "\n</done>",
