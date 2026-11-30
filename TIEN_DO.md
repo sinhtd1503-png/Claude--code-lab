@@ -150,7 +150,13 @@ Xây agent tự động cho kênh TikTok ngách **tuổi thơ, kỷ niệm gia �
     - Nhạc: tự nhập nhạc, chọn trong thư viện, tải bài mới.
     - Các bước này vẫn gửi bản xem/nghe thử và chờ bấm ✅.
   - `/trangthai` → 🔖 Phiên bản `30/11/2026 · …`.
-- **Kiểm thử:** thêm `test_round6` (19 kiểm tra), cập nhật `test_round5`. PR #46 tự merge khi cả 17 bộ test đạt.
+- **Kiểm thử:** thêm `test_round6` (19 kiểm tra), cập nhật `test_round5`; **17/17 bộ test đạt**.
+- **Trạng thái cuối ngày:** PR #46 và #47 **đã merge**; chủ kênh **đã cập nhật VPS**.
+- **Cần thử thật trên Telegram** (chưa chạy lần nào với dịch vụ thật):
+  - Gemini TTS: giọng theo mô tả.
+  - Ảnh nền Gemini.
+  - Đăng TikTok và đọc trạng thái.
+  - Làm trọn 1 video chủ đề 3 bằng ✍️ Tự nhập lời đọc.
 
 ### 📌 Tóm tắt thay đổi 29/11/2026 — Sửa lời đọc, chọn độ dài cho cả 3 chủ đề, gửi nhạc qua Telegram dùng ngay
 - **Yêu cầu của chủ kênh:**
@@ -461,7 +467,7 @@ Xây agent tự động cho kênh TikTok ngách **tuổi thơ, kỷ niệm gia �
 
 ## 📋 Các bước cần cấu hình tiếp
 
-1. **Cập nhật VPS** sau khi PR #46 merge (lệnh đầu file) → `/trangthai` phải thấy **🔖 Phiên bản: 30/11/2026 · …**. Kiểm tra `.env` trên VPS có `GEMINI_API_KEY` để dùng ảnh nền và giọng AI theo mô tả.
+1. ~~Cập nhật VPS~~ — đã làm 30/11 → kiểm tra `/trangthai` thấy **🔖 Phiên bản: 30/11/2026 · …**. Lần sau có bản mới: chạy lại lệnh đầu file. Kiểm tra `.env` trên VPS có `GEMINI_API_KEY` để dùng ảnh nền và giọng AI theo mô tả.
 2. `/font` → chọn font cho chữ đầu video, phụ đề, câu kết (xem ảnh minh hoạ).
 3. `/giong` → kiểm tra đang chọn **Khớp giọng nhân vật**.
 4. `/nhac` → có ít nhất 1 bài nhạc nền không bản quyền.
