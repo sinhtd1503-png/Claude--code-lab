@@ -329,6 +329,29 @@ def write_wisdom(niche: dict, idea: dict, target_sec: int, owner_notes: list[str
     return _parse(system_prompt(niche), "\n\n".join(parts), WisdomScript, effort="high")
 
 
+def structure_script(niche: dict, bible: dict, owner_text: str, scenes: int, clip_sec: int) -> SeriesScript:
+    """The owner wrote the dialogue script themself: keep every scene, speaker and line word for word, and fill only
+    what the clip prompts need (English visual fields, timings of the moment, delivery) plus missing titles."""
+    names = [c["name"] for c in bible.get("characters", [])]
+    brief = {**{k: v for k, v in bible.items() if k != "characters"}, "characters": cast_brief(bible.get("characters", []))}
+    parts = [
+        "Chủ kênh TỰ VIẾT kịch bản dưới đây. Chuyển thành kịch bản đầy đủ theo schema, với quy tắc bắt buộc:\n"
+        f"- GIỮ NGUYÊN đúng {scenes} cảnh, thứ tự cảnh, người nói và TỪNG CÂU THOẠI tiếng Việt (không sửa, không thêm, "
+        "không bớt chữ nào); visual_vi = mô tả cảnh của chủ kênh (nếu trống thì tự viết 1 câu ngắn).\n"
+        "- Chỉ TỰ ĐIỀN: action_en, camera_en, start_en, end_en (cảnh sau bắt đầu đúng chỗ cảnh trước kết thúc), "
+        "ambient_en, visual_query, characters, emotion_vi và delivery_en cho từng câu (theo ghi chú trong ngoặc nếu "
+        "có), continuity_en, music_mood; và title, hook (= câu thoại đầu tiên), lesson, thumb_text, closing_line, "
+        "caption, hashtags nếu chủ kênh không ghi.\n"
+        "- Người nói phải đúng tên trong bible: " + json.dumps(names, ensure_ascii=False) + " (đổi cách gọi khác sang tên "
+        "tương ứng).",
+        f"Series bible:\n<bible>\n{json.dumps(brief, ensure_ascii=False)}\n</bible>",
+        f"Kịch bản của chủ kênh:\n<owner_script>\n{owner_text}\n</owner_script>",
+        f"Mỗi cảnh là MỘT clip {clip_sec} giây.",
+    ]
+    log.info("Claude: chuẩn hoá kịch bản chủ kênh tự nhập (%d cảnh)", scenes)
+    return _parse(system_prompt(niche), "\n\n".join(parts), SeriesScript, effort="medium")
+
+
 def beats(n: int) -> str:
     """Story beats for n scenes (works for 3, 4, 5, 6…)."""
     if n <= 1:
