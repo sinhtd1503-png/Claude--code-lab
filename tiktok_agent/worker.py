@@ -626,24 +626,145 @@ def wisdom_script_messages(cid: int, item: dict) -> list[dict]:
               f"📣 <b>Caption:</b> {esc(item['caption'])}", "",
               "👉 Duyệt kịch bản → duyệt <b>ảnh nền</b> → duyệt <b>chữ & phụ đề</b> → duyệt <b>giọng đọc</b> → duyệt "
               "<b>nhạc nền</b> → bot dựng video (không cần tạo clip). Muốn sửa lời: <b>Trả lời (Reply)</b> tin này và gõ góp ý."]
-    return long_msg("\n".join(lines), kb([("✅ Duyệt kịch bản", f"sa:{cid}"), ("✏️ Sửa lời đọc", f"we:{cid}")],
+    return long_msg("\n".join(lines), kb([("✅ Duyệt kịch bản", f"sa:{cid}"), ("✍️ Tự nhập lời đọc", f"we:{cid}")],
                                          [("🔄 Viết bản khác", f"sr:{cid}"), ("❌ Bỏ", f"sx:{cid}")]))
 
 
 WISDOM_EDITABLE = ("script_review", "image_review", "font_review", "voice_review", "music_review")
 
 
-def wisdom_edit_msg(cid: int) -> list[dict]:
-    """The current reading text, ready to copy, edit and paste back as a reply."""
+DIALOGUE_EDITABLE = ("script_review", "music_review", "font_review", "awaiting_clips")
+
+
+def format_dialogue_script(sc: dict) -> str:
+    out = [f"Tiêu đề: {sc.get('title', '')}", f"Chữ ảnh bìa: {thumb_text(sc)}", f"Câu kết: {closing_line(sc)}", ""]
+    for i, scene in enumerate(sc.get("scenes") or [], 1):
+        out.append(f"Cảnh {i}: {scene.get('visual_vi', '')}")
+        for ln in scene.get("lines") or []:
+            emo = f" ({ln['emotion_vi']})" if ln.get("emotion_vi") else ""
+            out.append(f"{ln.get('speaker', '')}{emo}: {ln.get('text', '')}")
+        out.append("")
+    return "\n".join(out).strip()
+
+
+def script_edit_msg(cid: int) -> list[dict]:
+    """✍️ Tự nhập kịch bản: the current script in a simple editable form; every message carries the reply tag, so
+    replying to ANY of them with the full new script works. The pasted script is used as written, then approved."""
     item = DB_.get_content(cid)
-    if not item or not is_wisdom(item["script"]) or item["status"] not in WISDOM_EDITABLE:
-        return [msg(f"#{cid} không còn sửa lời đọc được (đã dựng video). Bấm 🔁 Làm lại ảnh/chữ/giọng để quay lại.")]
-    text = "\n".join(s["narration"] for s in item["script"]["scenes"])
-    head = msg(f"✏️ <b>#{cid} · Sửa lời đọc</b> [SUA:{cid}]\n1) Chạm vào khung dưới để <b>sao chép</b> lời đọc hiện tại.\n"
-               "2) Sửa theo ý (thêm, bớt, đổi câu). <b>Mỗi dòng là một câu đọc</b> và một dòng phụ đề.\n"
-               "3) <b>Trả lời (Reply) tin NÀY</b> bằng toàn bộ lời đọc đã sửa.\n"
-               "Bot dùng nguyên văn lời bạn dán (không viết lại). Ở bước giọng/nhạc, bot đọc lại và gửi nghe thử ngay.")
-    return [head] + [msg(f"<code>{code_esc(part)}</code>") for part in split_text(text)]
+    if not item or not item.get("script"):
+        return [msg(f"Không tìm thấy kịch bản #{cid}.")]
+    wis = is_wisdom(item["script"])
+    if item["status"] not in (WISDOM_EDITABLE if wis else DIALOGUE_EDITABLE):
+        return [msg(f"#{cid} không còn nhập lại kịch bản được (đã dựng video / đã gửi clip).")]
+    tag = f"[SUA:{cid}]"
+    if wis:
+        text = "\n".join(s["narration"] for s in item["script"]["scenes"])
+        head = msg(f"✍️ <b>#{cid} · Tự nhập lời đọc</b> {tag}\n1) Chạm vào khung dưới để <b>sao chép</b> lời đọc hiện tại "
+                   "(hoặc soạn mới hoàn toàn).\n2) Sửa theo ý. <b>Mỗi dòng là một câu đọc</b> và một dòng phụ đề.\n"
+                   "3) <b>Trả lời (Reply)</b> tin này hoặc tin chứa lời đọc bên dưới bằng <b>toàn bộ</b> lời đọc mới.\n"
+                   "Bot dùng nguyên văn rồi <b>tự chạy tiếp</b> các bước sau (ảnh nền → chữ → giọng → nhạc → video).")
+    else:
+        text = format_dialogue_script(item["script"])
+        names = ", ".join(c["name"] for c in content_bible(item).get("characters", []))
+        head = msg(f"✍️ <b>#{cid} · Tự nhập kịch bản</b> {tag}\n1) Chạm vào khung dưới để <b>sao chép</b> kịch bản hiện tại "
+                   "(hoặc soạn mới theo cùng mẫu).\n2) Sửa theo ý, giữ mẫu:\n<code>Cảnh 1: mô tả hình ảnh\n"
+                   "Bà (ấm áp): câu thoại\nBé Na: câu thoại\nCảnh 2: …</code>\n"
+                   f"Nhân vật: {esc(names)}. Mỗi cảnh = 1 clip {CLIP_SEC} giây, nên 1–3 câu, tối đa ~16 từ/cảnh.\n"
+                   "3) <b>Trả lời (Reply)</b> tin này hoặc tin chứa kịch bản bên dưới bằng <b>toàn bộ</b> kịch bản mới.\n"
+                   "Thoại giữ <b>nguyên văn</b>; bot chỉ tự điền phần mô tả tiếng Anh cho prompt clip, rồi <b>tự chạy "
+                   "tiếp</b> (nhạc nền → chữ → tạo clip → video).")
+    parts = split_text(text, 3300)
+    return [head] + [msg(f"{tag} ✂️ Kịch bản hiện tại{f' (phần {k + 1}/{len(parts)})' if len(parts) > 1 else ''} – chạm "
+                         f"để chép, sửa, rồi Trả lời tin này:\n<code>{code_esc(part)}</code>")
+                     for k, part in enumerate(parts)]
+
+
+def wisdom_edit_msg(cid: int) -> list[dict]:
+    return script_edit_msg(cid)
+
+
+SCENE_RX = re.compile(r"^\s*(?:🎬\s*)?(?:cảnh|canh|scene)\s*(\d+)\s*[:\-–.)]?\s*(.*)$", re.I)
+LINE_RX = re.compile(r"^\s*[-•*]?\s*([^:：()]{1,30}?)\s*(?:\(([^)]{0,60})\))?\s*[:：]\s*(.+)$")
+META_KEYS = {"tiêu đề": "title", "tieu de": "title", "title": "title", "chữ ảnh bìa": "thumb_text", "ảnh bìa": "thumb_text",
+             "anh bia": "thumb_text", "bìa": "thumb_text", "câu kết": "closing_line", "cau ket": "closing_line",
+             "kết": "closing_line", "thông điệp": "lesson", "thong diep": "lesson"}
+
+
+def parse_dialogue_text(text: str) -> tuple[dict, list[dict]]:
+    """'Cảnh 1: …' + 'Tên (cảm xúc): thoại' lines → (meta, scenes [{visual_vi, lines[{speaker, text, emotion_vi}]}])."""
+    meta, scenes = {}, []
+    for raw in text.replace("\r", "").split("\n"):
+        ln = raw.strip()
+        if not ln:
+            continue
+        if m := SCENE_RX.match(ln):
+            scenes.append({"visual_vi": m.group(2).strip(), "lines": []})
+            continue
+        if m := LINE_RX.match(ln):
+            key = m.group(1).strip().lower()
+            if not scenes and key in META_KEYS:
+                meta[META_KEYS[key]] = m.group(3).strip()
+                continue
+            if scenes:
+                scenes[-1]["lines"].append({"speaker": m.group(1).strip(), "text": m.group(3).strip(),
+                                            "emotion_vi": (m.group(2) or "").strip()})
+                continue
+        if scenes and not scenes[-1]["lines"] and not scenes[-1]["visual_vi"]:
+            scenes[-1]["visual_vi"] = ln
+    return meta, scenes
+
+
+def own_dialogue_script(cid: int, text: str) -> dict:
+    """Topics 1–2: the owner's pasted script → full script (dialogue verbatim) → approved → the next steps run."""
+    meta, parsed = parse_dialogue_text(text)
+    with LOCK:
+        item = DB_.get_content(cid)
+        if not item or is_wisdom(item["script"]) or item["status"] not in DIALOGUE_EDITABLE:
+            return reply(msg(f"#{cid} không còn nhập lại kịch bản được."))
+        if not parsed or not any(sc["lines"] for sc in parsed):
+            return reply(msg("⚠️ Chưa đọc được kịch bản. Hãy theo mẫu, mỗi cảnh bắt đầu bằng <code>Cảnh 1: …</code> và "
+                             "mỗi câu thoại <code>Tên: câu thoại</code>."), script_edit_msg(cid))
+        if len(parsed) > 6:
+            return reply(msg(f"⚠️ Tối đa 6 cảnh (bạn nhập {len(parsed)})."))
+        svc = (S.raw.get("budget") or {}).get("services", {})
+        BUDGET.ensure("claude", float(svc.get("claude", {}).get("est_fix_usd", 0.03)) * 3,
+                      "Chuẩn hoá kịch bản bạn tự nhập.", resume={"action": "ownscript", "id": cid, "text": text})
+    bible = content_bible(item)
+    out = series.structure_script(topic_niche(topic_of(item["idea"])), bible, text, len(parsed), CLIP_SEC).model_dump()
+    scenes = out["scenes"][:len(parsed)]
+    while len(scenes) < len(parsed):  # the model dropped a scene: copy the previous one's English fields
+        scenes.append(dict(scenes[-1]) if scenes else {"action_en": "", "camera_en": "", "visual_query": "family"})
+    for sc, own in zip(scenes, parsed):  # the owner's words win, always
+        if own["visual_vi"]:
+            sc["visual_vi"] = own["visual_vi"]
+        old = sc.get("lines") or []
+        sc["lines"] = [{"speaker": ln["speaker"], "text": ln["text"],
+                        "emotion_vi": ln["emotion_vi"] or (old[k]["emotion_vi"] if k < len(old) else ""),
+                        "delivery_en": old[k]["delivery_en"] if k < len(old) else "natural"}
+                       for k, ln in enumerate(own["lines"])]
+        sc["characters"] = list(dict.fromkeys([*(sc.get("characters") or []), *(ln["speaker"] for ln in own["lines"])]))
+    out["scenes"] = scenes
+    out.update({k: v for k, v in meta.items() if v})
+    first = next((ln["text"] for sc in scenes for ln in sc["lines"]), "")
+    out["hook"] = first or out.get("hook", "")
+    link_scenes(out)
+    normalize_speakers(out, bible)
+    caption = out["caption"] + "\n\n" + " ".join(f"#{h.lstrip('#')}" for h in out["hashtags"])
+    with LOCK:
+        old_audio = (item["script"] or {}).get("audio") or {}
+        out["audio"] = {k: old_audio[k] for k in ("music", "music_db") if k in old_audio}
+        out["edited_by_owner"] = True
+        DB_.update_content(cid, script=out, caption=caption, status="script_review")
+    note = msg(f"✅ Đã dùng kịch bản bạn nhập: {len(scenes)} cảnh, {sum(len(s['lines']) for s in scenes)} câu thoại (giữ "
+               "nguyên văn). ⏩ Tự chạy tiếp các bước sau…")
+    nxt = approve_script(cid, None)
+    return reply(note, script_messages_compact(cid), nxt["messages"], next_step=nxt.get("next"))
+
+
+def script_messages_compact(cid: int) -> dict:
+    sc = DB_.get_content(cid)["script"]
+    return msg(f"📝 <b>Kịch bản #{cid} (bạn nhập)</b> · <b>{esc(sc.get('title', ''))}</b>\n\n"
+               + esc(format_dialogue_script(sc))[:3500])
 
 
 def parse_reading(text: str) -> list[str]:
@@ -677,8 +798,9 @@ def apply_wisdom_edit(cid: int, text: str) -> dict:
         return reply(msg(note + " ⏳ Đang đọc lại…"), next_step={"action": "wvoice", "id": cid})
     if status == "music_review":
         return reply(msg(note + " ⏳ Đang đọc lại và ghép nhạc…"), next_step={"action": "wmusicstep", "id": cid})
-    if status == "script_review":
-        return reply(msg(note), script_messages(cid))
+    if status == "script_review":  # the owner wrote it: approve it and run the next steps
+        nxt = approve_script(cid, None)
+        return reply(msg(note + " ⏩ Tự chạy tiếp các bước sau…"), nxt["messages"], next_step=nxt.get("next"))
     return reply(msg(note + " Bot sẽ đọc lời mới ở bước giọng đọc."))
 
 
@@ -708,9 +830,9 @@ def script_messages(cid: int) -> list[dict]:
               f"📣 <b>Caption:</b> {esc(item['caption'])}", ""]
     if is_dialogue(sc):  # order: script → background music → auto or manual clips
         lines.append("👉 Duyệt kịch bản → duyệt <b>nhạc nền</b> → duyệt <b>chữ</b> (ảnh minh hoạ font) → chọn tạo clip tự "
-                     "động hay bằng tay. "
-                     "Muốn sửa thoại/nội dung: <b>Trả lời (Reply)</b> tin này và gõ góp ý.")
-        return long_msg("\n".join(lines), kb([("✅ Duyệt kịch bản", f"sa:{cid}")],
+                     "động hay bằng tay. Muốn bot viết lại theo ý: <b>Trả lời (Reply)</b> tin này và gõ góp ý. Muốn tự "
+                     "viết: bấm <b>✍️ Tự nhập kịch bản</b> — nhập xong bot tự chạy tiếp.")
+        return long_msg("\n".join(lines), kb([("✅ Duyệt kịch bản", f"sa:{cid}"), ("✍️ Tự nhập kịch bản", f"we:{cid}")],
                                              [("🔄 Viết bản khác", f"sr:{cid}"), ("❌ Bỏ", f"sx:{cid}")]))
     voice_msg = audio_message(cid)
     if voice_msg:
@@ -876,7 +998,8 @@ def audio_message(cid: int) -> dict | None:
     a = (item["script"] or {}).get("audio") or {}
     if a.get("mode") == "dialogue":
         rows = [[("✅ Duyệt nhạc nền", f"ma:{cid}"), ("🎵 Đổi nhạc", f"am:{cid}")],
-                [("📚 Chọn trong thư viện", f"ml:{cid}"), ("📤 Tải bài mới", f"mp:{cid}")]]
+                [("📚 Chọn trong thư viện", f"ml:{cid}"), ("📤 Tải bài mới", f"mp:{cid}")],
+                [("✍️ Tự nhập nhạc", f"md:{cid}")]]
         if not a.get("preview") or not (DATA / a["preview"]).is_file():
             return msg(f"🎵 <b>#{cid} – Nhạc nền: thư viện đang trống.</b>\nGửi file nhạc mp3/m4a (không bản quyền) vào "
                        "đây, rồi bấm <b>🎵 Đổi nhạc</b> để nghe thử. Video cần nhạc nền xuyên suốt từ đầu đến cuối.",
@@ -1302,7 +1425,13 @@ def image_review_msg(cid: int, note: str = "") -> dict:
              "• <b>Trả lời</b> tin này bằng <b>ảnh của bạn</b>;\n• hoặc <b>Trả lời</b> bằng chữ <b>mô tả ảnh</b> muốn có, vd "
              "<i>bàn tay mẹ già nắm tay con bên hiên nhà lúc hoàng hôn</i>.")
     return media("photo", img, cap[:1000], kb([("✅ Duyệt ảnh nền", f"ia:{cid}"), ("🔄 Ảnh khác", f"ir:{cid}")],
-                                             [("✍️ Tự tạo (lấy prompt)", f"ig:{cid}")]))
+                                             [("✍️ Tự nhập mô tả ảnh", f"id:{cid}"), ("✋ Tự tạo (lấy prompt)", f"ig:{cid}")]))
+
+
+def describe_image_prompt(cid: int) -> dict:
+    return msg(f"✍️ <b>#{cid} · Tự nhập mô tả ảnh nền</b> [ANH:{cid}]\n<b>Trả lời (Reply) tin này</b> bằng mô tả ảnh bạn muốn "
+               "(ai/vật gì, ở đâu, ánh sáng, cảm xúc), vd <i>đôi dép cũ của mẹ trước hiên nhà lúc chiều mưa, ánh đèn vàng "
+               "hắt ra từ cửa sổ</i> — hoặc trả lời bằng <b>một ảnh</b> của bạn. Bot tạo ảnh và gửi duyệt lại.")
 
 
 def wisdom_owner_image(cid: int, src: Path) -> dict:
@@ -1365,8 +1494,8 @@ def wisdom_font_msg(cid: int, note: str = "") -> dict:
     rows = [[("✅ Duyệt chữ & phụ đề", f"fa:{cid}")],
             [("🔤 Font đầu", f"wf:{cid * 10}"), ("🔤 Font phụ đề", f"wf:{cid * 10 + 1}"), ("🔤 Font kết", f"wf:{cid * 10 + 2}")],
             [("🎨 Kiểu phụ đề khác", f"sb:{cid}")],
-            [("✍️ Tả font đầu", f"fd:{cid * 10}"), ("✍️ Tả phụ đề", f"fd:{cid * 10 + 1}"),
-             ("✍️ Tả font kết", f"fd:{cid * 10 + 2}")]]
+            [("✍️ Nhập font đầu", f"fd:{cid * 10}"), ("✍️ Nhập phụ đề", f"fd:{cid * 10 + 1}"),
+             ("✍️ Nhập font kết", f"fd:{cid * 10 + 2}")]]
     try:
         d = DATA / "fonts_preview"
         d.mkdir(parents=True, exist_ok=True)
@@ -1572,8 +1701,8 @@ def voice_review_msg(cid: int, note: str = "") -> dict:
            + (" — hệ thống tạo giọng AI mới theo mô tả và gửi nghe thử." if gemini_ok() else
               " (chưa có GEMINI_API_KEY: chỉ chỉnh được giọng nam/nữ, độ trầm và tốc độ)."))
     rows = [[("✅ Duyệt giọng đọc", f"na:{cid}")],
-            [("🎙 Giọng khác", f"nv:{cid}"), ("✍️ Mô tả giọng", f"vd:{cid}")],
-            [("✏️ Sửa lời đọc", f"we:{cid}")]]
+            [("🎙 Giọng khác", f"nv:{cid}"), ("✍️ Tự nhập giọng", f"vd:{cid}")],
+            [("✍️ Tự nhập lời đọc", f"we:{cid}")]]
     if a.get("preview") and (DATA / a["preview"]).is_file():
         return media("audio", DATA / a["preview"], cap[:1000], kb(*rows))
     return msg(cap + "\n⚠️ Chưa có bản nghe thử.", kb(*rows))
@@ -1662,7 +1791,7 @@ def wisdom_music_msg(cid: int, note: str = "") -> dict:
              "(hoặc <b>Trả lời</b> tin này bằng mô tả, vd <i>piano chậm, sâu lắng, nhỏ hơn</i>), hoặc <b>📤 Tải bài mới</b>: "
              "gửi file mp3 trả lời tin này — bot dùng ngay cho video.")
     rows = [[("✅ Duyệt nhạc & dựng video", f"wm:{cid}")],
-            [("🎵 Bài khác", f"nm:{cid}"), ("🔇 Không nhạc", f"mn:{cid}"), ("✍️ Mô tả nhạc", f"md:{cid}")],
+            [("🎵 Bài khác", f"nm:{cid}"), ("🔇 Không nhạc", f"mn:{cid}"), ("✍️ Tự nhập nhạc", f"md:{cid}")],
             [("📚 Chọn trong thư viện", f"ml:{cid}"), ("📤 Tải bài mới", f"mp:{cid}")]]
     if a.get("preview") and (DATA / a["preview"]).is_file():
         return media("audio", DATA / a["preview"], cap[:1000], kb(*rows))
@@ -2165,8 +2294,8 @@ def font_review_msg(cid: int, note: str = "") -> dict:
             [("🔤 Font đầu", f"ff:{cid * 10}"), ("🔤 Font phụ đề", f"ff:{cid * 10 + 1}"),
              ("🔤 Font kết", f"ff:{cid * 10 + 2}")],
             [("🎨 Kiểu phụ đề khác", f"sb:{cid}")],
-            [("✍️ Tả font đầu", f"fd:{cid * 10}"), ("✍️ Tả phụ đề", f"fd:{cid * 10 + 1}"),
-             ("✍️ Tả font kết", f"fd:{cid * 10 + 2}")]]
+            [("✍️ Nhập font đầu", f"fd:{cid * 10}"), ("✍️ Nhập phụ đề", f"fd:{cid * 10 + 1}"),
+             ("✍️ Nhập font kết", f"fd:{cid * 10 + 2}")]]
     try:
         return media("photo", font_preview_file(cid), (font_caption(cid) + f" [CHU:{cid}]" + (f"\n{note}" if note else "")
                      + "\n\nBấm 🔤 / 🎨 để thử kiểu khác, hoặc <b>Trả lời</b> tin này bằng chữ mô tả, vd <i>phụ đề vàng, "
@@ -3471,7 +3600,7 @@ def publish_status(cid: int) -> dict:
 
 # ====================================================================== commands
 
-APP_VERSION = "29/11/2026 · sửa lời đọc, chọn độ dài cả 3 chủ đề, gửi nhạc áp dụng ngay"
+APP_VERSION = "30/11/2026 · tự nhập kịch bản (cả 3 chủ đề) rồi tự chạy tiếp, nút tự nhập ở mọi bước"
 
 
 def status_text() -> str:
@@ -3726,7 +3855,8 @@ def tg_button(body: dict = BODY, x_worker_token: str = TOKEN) -> dict:
                             next_step={"action": "wmusicstep", "id": n, "music": "none"}),
         "md": lambda: reply(describe_music_prompt(n)),
         "vd": lambda: reply(describe_voice_prompt(n)),
-        "we": lambda: reply(wisdom_edit_msg(n)),
+        "id": lambda: reply(describe_image_prompt(n)),
+        "we": lambda: reply(script_edit_msg(n)),
         "ml": lambda: reply(music_choices_msg(n)),
         "mp": lambda: reply(upload_music_prompt(n)),
         "mc": lambda: choose_track(n, mid),
@@ -3828,7 +3958,12 @@ def tg_text(body: dict = BODY, x_worker_token: str = TOKEN) -> dict:
     if m := re.search(r"\[GIONG:([\w-]+)\]", ref):
         return _safe(apply_voice, m.group(1), text)
     if m := re.search(r"\[SUA:(\d+)\]", ref):
-        return _safe(apply_wisdom_edit, int(m.group(1)), text)
+        cid = int(m.group(1))
+        it = DB_.get_content(cid)
+        if it and is_wisdom(it["script"]):
+            return _safe(apply_wisdom_edit, cid, text)
+        return reply(msg("⏳ Đang đọc kịch bản bạn nhập (≈ 30 giây)…"),
+                     next_step={"action": "ownscript", "id": cid, "text": text})
     if m := re.search(r"\[ANH:(\d+)\]", ref):
         return reply(msg("⏳ Đang tạo ảnh nền theo mô tả của bạn…"),
                      next_step={"action": "wimage", "id": int(m.group(1)), "extra": text})
@@ -3939,6 +4074,8 @@ def cont(body: dict = BODY, x_worker_token: str = TOKEN) -> dict:
         return _safe(wisdom_voice_step, int(n), body.get("preset"), body.get("music"), body.get("text"))
     if action == "wmusicstep":
         return _safe(wisdom_music_step, int(n), body.get("music"))
+    if action == "ownscript":
+        return _safe(own_dialogue_script, int(n), str(body.get("text") or "")[:6000])
     if action == "revprompt":
         return _safe(revise_scene_prompt, int(n), str(body.get("text") or "")[:1500], bool(body.get("ext")))
     if action == "wmusic":

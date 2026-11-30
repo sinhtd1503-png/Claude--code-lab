@@ -317,6 +317,12 @@ Mỗi lần bạn bấm **Duyệt kịch bản**, hệ thống cập nhật mộ
         gửi duyệt như thường. **🔁 Làm lại ảnh/chữ/giọng** để quay lại bước ảnh nền.
      Font, kiểu phụ đề và giọng đã chọn được nhớ cho các video chủ đề 3 sau.
    Gõ nhanh: `/kichban 1`, `/kichban 2`, `/kichban 3`. Không muốn bị hỏi: đặt `topics: ask: false` (luôn chủ đề 1).
+   **✍️ Tự nhập kịch bản (cả 3 chủ đề):** ở tin kịch bản bấm **✍️ Tự nhập kịch bản** (chủ đề 3: **✍️ Tự nhập lời
+   đọc**) → bot gửi kịch bản hiện tại trong khung để chép (mọi tin đều trả lời được) → sửa hoặc soạn mới → **Trả lời**
+   một trong các tin đó bằng **toàn bộ** kịch bản. Chủ đề 1–2 theo mẫu `Cảnh 1: mô tả` + `Tên (cảm xúc): câu thoại`
+   (thoại giữ nguyên văn, bot chỉ điền phần tiếng Anh cho prompt clip); chủ đề 3 mỗi dòng một câu đọc. Nhập xong bot
+   **tự duyệt và chạy tiếp** các bước sau. Ở mỗi bước sau cũng có nút **✍️ Tự nhập…**: mô tả ảnh nền, font từng phần,
+   giọng đọc, nhạc nền (hoặc gửi file nhạc).
    Sau đó bot gửi **📝 Kịch bản**: thoại từng cảnh, **chữ trên ảnh bìa**
    (thông điệp) và **câu kết** (hiện ở clip cuối). **✅ Duyệt kịch bản** / **🔄 Viết bản khác** / **❌ Bỏ** — hoặc
    Reply để góp ý. Bot ghi nhớ góp ý cho các kịch bản sau.
