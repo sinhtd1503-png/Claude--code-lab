@@ -321,7 +321,11 @@ Mỗi lần bạn bấm **Duyệt kịch bản**, hệ thống cập nhật mộ
    đọc**) → bot gửi kịch bản hiện tại trong khung để chép (mọi tin đều trả lời được) → sửa hoặc soạn mới → **Trả lời**
    một trong các tin đó bằng **toàn bộ** kịch bản. Chủ đề 1–2 theo mẫu `Cảnh 1: mô tả` + `Tên (cảm xúc): câu thoại`
    (thoại giữ nguyên văn, bot chỉ điền phần tiếng Anh cho prompt clip); chủ đề 3 mỗi dòng một câu đọc. Nhập xong bot
-   **tự duyệt và chạy tiếp** các bước sau. Ở mỗi bước sau cũng có nút **✍️ Tự nhập…**: mô tả ảnh nền, font từng phần,
+   **tự duyệt và chạy tiếp** các bước sau theo lựa chọn hiện tại (vẫn gửi bản xem/nghe thử): chủ đề 3 chạy tới **video
+   thành phẩm**; chủ đề 1–2 tự duyệt nhạc nền + chữ rồi dừng ở **chọn cách tạo clip**. **Đăng TikTok luôn chờ bạn
+   bấm.** Muốn tự duyệt từng bước: bấm **🖐 Tôi muốn duyệt từng bước** trên tin tự nhập (bấm lại để bật tự chạy).
+   **🔄 Viết chủ đề khác:** viết kịch bản với **trụ cột và chủ đề hoàn toàn mới** (tránh trùng các video đã làm, giữ độ
+   dài đã chọn). Muốn sửa trên cùng ý tưởng: **Trả lời** tin kịch bản bằng góp ý. Ở mỗi bước sau cũng có nút **✍️ Tự nhập…**: mô tả ảnh nền, font từng phần,
    giọng đọc, nhạc nền (hoặc gửi file nhạc).
    Sau đó bot gửi **📝 Kịch bản**: thoại từng cảnh, **chữ trên ảnh bìa**
    (thông điệp) và **câu kết** (hiện ở clip cuối). **✅ Duyệt kịch bản** / **🔄 Viết bản khác** / **❌ Bỏ** — hoặc

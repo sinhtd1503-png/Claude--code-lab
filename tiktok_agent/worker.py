@@ -627,7 +627,7 @@ def wisdom_script_messages(cid: int, item: dict) -> list[dict]:
               "👉 Duyệt kịch bản → duyệt <b>ảnh nền</b> → duyệt <b>chữ & phụ đề</b> → duyệt <b>giọng đọc</b> → duyệt "
               "<b>nhạc nền</b> → bot dựng video (không cần tạo clip). Muốn sửa lời: <b>Trả lời (Reply)</b> tin này và gõ góp ý."]
     return long_msg("\n".join(lines), kb([("✅ Duyệt kịch bản", f"sa:{cid}"), ("✍️ Tự nhập lời đọc", f"we:{cid}")],
-                                         [("🔄 Viết bản khác", f"sr:{cid}"), ("❌ Bỏ", f"sx:{cid}")]))
+                                         [("🔄 Viết chủ đề khác", f"sr:{cid}"), ("❌ Bỏ", f"sx:{cid}")]))
 
 
 WISDOM_EDITABLE = ("script_review", "image_review", "font_review", "voice_review", "music_review")
@@ -657,6 +657,8 @@ def script_edit_msg(cid: int) -> list[dict]:
     if item["status"] not in (WISDOM_EDITABLE if wis else DIALOGUE_EDITABLE):
         return [msg(f"#{cid} không còn nhập lại kịch bản được (đã dựng video / đã gửi clip).")]
     tag = f"[SUA:{cid}]"
+    auto_off = bool((item["script"] or {}).get("auto_off"))
+    toggle = kb([("⏩ Tự chạy tiếp sau khi nhập" if auto_off else "🖐 Tôi muốn duyệt từng bước", f"ab:{cid}")])
     if wis:
         text = "\n".join(s["narration"] for s in item["script"]["scenes"])
         head = msg(f"✍️ <b>#{cid} · Tự nhập lời đọc</b> {tag}\n1) Chạm vào khung dưới để <b>sao chép</b> lời đọc hiện tại "
@@ -673,6 +675,10 @@ def script_edit_msg(cid: int) -> list[dict]:
                    "3) <b>Trả lời (Reply)</b> tin này hoặc tin chứa kịch bản bên dưới bằng <b>toàn bộ</b> kịch bản mới.\n"
                    "Thoại giữ <b>nguyên văn</b>; bot chỉ tự điền phần mô tả tiếng Anh cho prompt clip, rồi <b>tự chạy "
                    "tiếp</b> (nhạc nền → chữ → tạo clip → video).")
+    head["payload"]["reply_markup"] = toggle
+    head["payload"]["text"] += ("\n\n" + ("🖐 Đang chọn: dừng ở từng bước để bạn duyệt." if auto_off else
+                                         "⏩ Đang chọn: bot tự duyệt các bước sau (nhạc, chữ… theo lựa chọn hiện tại; "
+                                         "vẫn gửi bản xem/nghe thử). Đăng TikTok luôn chờ bạn bấm."))
     parts = split_text(text, 3300)
     return [head] + [msg(f"{tag} ✂️ Kịch bản hiện tại{f' (phần {k + 1}/{len(parts)})' if len(parts) > 1 else ''} – chạm "
                          f"để chép, sửa, rồi Trả lời tin này:\n<code>{code_esc(part)}</code>")
@@ -754,11 +760,26 @@ def own_dialogue_script(cid: int, text: str) -> dict:
         old_audio = (item["script"] or {}).get("audio") or {}
         out["audio"] = {k: old_audio[k] for k in ("music", "music_db") if k in old_audio}
         out["edited_by_owner"] = True
+        out["auto_off"] = bool((item["script"] or {}).get("auto_off"))
         DB_.update_content(cid, script=out, caption=caption, status="script_review")
     note = msg(f"✅ Đã dùng kịch bản bạn nhập: {len(scenes)} cảnh, {sum(len(s['lines']) for s in scenes)} câu thoại (giữ "
                "nguyên văn). ⏩ Tự chạy tiếp các bước sau…")
     nxt = approve_script(cid, None)
-    return reply(note, script_messages_compact(cid), nxt["messages"], next_step=nxt.get("next"))
+    msgs = [note, script_messages_compact(cid), nxt["messages"]]
+    if not out["auto_off"]:  # approve the music and the fonts with the current choices; clips need the owner
+        with LOCK:
+            st = DB_.get_content(cid)["status"]
+        if st == "music_review":
+            msgs.append(msg("⏩ Tự duyệt nhạc nền (bài đang chọn)."))
+            msgs.append(approve_music(cid, None)["messages"])
+        with LOCK:
+            st = DB_.get_content(cid)["status"]
+        if st == "font_review":
+            msgs.append(msg("⏩ Tự duyệt chữ (font đang dùng)."))
+            msgs.append(approve_fonts(cid, None)["messages"])
+        msgs.append(msg("👉 Bước còn lại cần bạn: <b>chọn cách tạo clip</b> (tin trên). Đổi nhạc/chữ sau này: dùng "
+                        "/nhac, /font."))
+    return reply(*msgs, next_step=nxt.get("next"))
 
 
 def script_messages_compact(cid: int) -> dict:
@@ -788,6 +809,8 @@ def apply_wisdom_edit(cid: int, text: str) -> dict:
         sc["scenes"] = [{"narration": ln} for ln in lines]
         sc["hook"] = lines[0]
         sc["edited_by_owner"] = True
+        if item["status"] == "script_review":
+            sc["auto"] = not sc.get("auto_off")
         DB_.update_content(cid, script=sc)
         status = item["status"]
     words = sum(len(x.split()) for x in lines)
@@ -800,7 +823,9 @@ def apply_wisdom_edit(cid: int, text: str) -> dict:
         return reply(msg(note + " ⏳ Đang đọc lại và ghép nhạc…"), next_step={"action": "wmusicstep", "id": cid})
     if status == "script_review":  # the owner wrote it: approve it and run the next steps
         nxt = approve_script(cid, None)
-        return reply(msg(note + " ⏩ Tự chạy tiếp các bước sau…"), nxt["messages"], next_step=nxt.get("next"))
+        how = (" ⏩ Bot tự chạy tiếp và tự duyệt các bước sau (ảnh → chữ → giọng → nhạc → video); đăng TikTok vẫn chờ "
+               "bạn bấm." if is_auto(cid) else " Bạn duyệt từng bước như thường.")
+        return reply(msg(note + how), nxt["messages"], next_step=nxt.get("next"))
     return reply(msg(note + " Bot sẽ đọc lời mới ở bước giọng đọc."))
 
 
@@ -833,7 +858,7 @@ def script_messages(cid: int) -> list[dict]:
                      "động hay bằng tay. Muốn bot viết lại theo ý: <b>Trả lời (Reply)</b> tin này và gõ góp ý. Muốn tự "
                      "viết: bấm <b>✍️ Tự nhập kịch bản</b> — nhập xong bot tự chạy tiếp.")
         return long_msg("\n".join(lines), kb([("✅ Duyệt kịch bản", f"sa:{cid}"), ("✍️ Tự nhập kịch bản", f"we:{cid}")],
-                                             [("🔄 Viết bản khác", f"sr:{cid}"), ("❌ Bỏ", f"sx:{cid}")]))
+                                             [("🔄 Viết chủ đề khác", f"sr:{cid}"), ("❌ Bỏ", f"sx:{cid}")]))
     voice_msg = audio_message(cid)
     if voice_msg:
         lines.append(("🎧 <b>Nghe thử nhạc nền ở tin tiếp theo</b>, rồi bấm duyệt ở đó. " if is_dialogue(sc) else
@@ -844,7 +869,7 @@ def script_messages(cid: int) -> list[dict]:
     lines.append(("⚠️ Chưa tạo được bản nghe thử" + (f" ({esc(err)})" if err else "") + ". ") +
                  "👉 Duyệt để làm video. Muốn sửa chi tiết: <b>Trả lời (Reply)</b> tin này và gõ góp ý.")
     return long_msg("\n".join(lines), kb([("✅ Duyệt kịch bản", f"sa:{cid}")],
-                                         [("🔄 Viết bản khác", f"sr:{cid}"), ("❌ Bỏ", f"sx:{cid}")]))
+                                         [("🔄 Viết chủ đề khác", f"sr:{cid}"), ("❌ Bỏ", f"sx:{cid}")]))
 
 
 # ---------------------------------------------------------------- voice-over + music preview (approved with the script)
@@ -1025,7 +1050,7 @@ def audio_message(cid: int) -> dict | None:
            f"\n🎵 Nhạc: {esc(music)}\n\nĐây chính là âm thanh của video thành phẩm.")
     buttons = kb([("✅ Duyệt kịch bản & âm thanh", f"sa:{cid}")],
                  [("🎵 Đổi nhạc", f"am:{cid}"), ("🎙 Đổi giọng", f"av:{cid}")],
-                 [("🔄 Viết bản khác", f"sr:{cid}"), ("❌ Bỏ", f"sx:{cid}")])
+                 [("🔄 Viết chủ đề khác", f"sr:{cid}"), ("❌ Bỏ", f"sx:{cid}")])
     return media("audio", DATA / a["preview"], cap, buttons)
 
 
@@ -1390,7 +1415,7 @@ def wisdom_image(cid: int, extra: str = "", source: str = "auto") -> dict:
     img = wisdom.normalize_image(raw, d / f"bg_{now_ts()}_{secrets.token_hex(2)}.jpg")
     raw.unlink(missing_ok=True)
     _wsave(cid, image=rel(img), image_source=src, image_prompt=prompt, image_tries=tries)
-    return reply(image_review_msg(cid))
+    return auto_chain(cid, reply(image_review_msg(cid)), _auto_image_fonts)
 
 
 def manual_image_msg(cid: int, note: str = "") -> dict:
@@ -1434,6 +1459,55 @@ def describe_image_prompt(cid: int) -> dict:
                "hắt ra từ cửa sổ</i> — hoặc trả lời bằng <b>một ảnh</b> của bạn. Bot tạo ảnh và gửi duyệt lại.")
 
 
+def is_auto(cid: int) -> bool:
+    """The owner entered the script themself: the following steps approve themselves with the current choices."""
+    with LOCK:
+        it = DB_.get_content(cid)
+    return bool(it and (it["script"] or {}).get("auto"))
+
+
+def set_auto(cid: int, on: bool) -> None:
+    with LOCK:
+        sc = DB_.get_content(cid)["script"]
+        sc["auto"] = on
+        DB_.update_content(cid, script=sc)
+
+
+def auto_chain(cid: int, first: dict, approve) -> dict:
+    """Show the preview; when the video runs by itself, approve it right away and go on."""
+    if not is_auto(cid):
+        return first
+    nxt = approve(cid, None)
+    return reply(first["messages"], msg("⏩ Tự duyệt (chạy tự động sau khi bạn nhập kịch bản)."), nxt["messages"],
+                 next_step=nxt.get("next"))
+
+
+def _auto_image_fonts(cid: int, mid: int | None) -> dict:
+    r1 = approve_wisdom_image(cid, mid)
+    with LOCK:
+        st = DB_.get_content(cid)["status"]
+    if st != "font_review":
+        return r1
+    r2 = approve_fonts(cid, None)
+    return reply(r1["messages"], r2["messages"], next_step=r2.get("next"))
+
+
+def toggle_auto(cid: int, mid: int | None) -> dict:
+    with LOCK:
+        it = DB_.get_content(cid)
+        if not it:
+            return reply()
+        sc = it["script"]
+        sc["auto_off"] = not sc.get("auto_off")
+        sc["auto"] = False if sc["auto_off"] else sc.get("auto", False)
+        DB_.update_content(cid, script=sc)
+    off = sc["auto_off"]
+    return reply(clear_buttons(mid), msg(
+        f"🖐 #{cid}: sau khi bạn nhập kịch bản, bot dừng ở <b>từng bước</b> để bạn duyệt." if off else
+        f"⏩ #{cid}: sau khi bạn nhập kịch bản, bot <b>tự duyệt các bước sau</b> (vẫn gửi bản xem/nghe thử).",
+        kb([("⏩ Tự chạy tiếp" if off else "🖐 Duyệt từng bước", f"ab:{cid}")])))
+
+
 def wisdom_owner_image(cid: int, src: Path) -> dict:
     with LOCK:
         item = DB_.get_content(cid)
@@ -1441,7 +1515,8 @@ def wisdom_owner_image(cid: int, src: Path) -> dict:
         return reply(msg(f"#{cid} không còn ở bước duyệt ảnh nền."))
     img = wisdom.normalize_image(src, _wdir(cid) / f"bg_{now_ts()}_{secrets.token_hex(2)}.jpg")
     _wsave(cid, image=rel(img), image_source="ảnh của bạn")
-    return reply(msg("📥 Đã nhận ảnh của bạn (cắt khung dọc 9:16 như video)."), image_review_msg(cid))
+    return auto_chain(cid, reply(msg("📥 Đã nhận ảnh của bạn (cắt khung dọc 9:16 như video)."), image_review_msg(cid)),
+                      _auto_image_fonts)
 
 
 def approve_wisdom_image(cid: int, mid: int | None) -> dict:
@@ -1763,6 +1838,8 @@ def wisdom_voice_step(cid: int, preset=None, music=None, text=None) -> dict:
     if voice:
         with LOCK:
             DB_.kv_set(WVOICE_KEY, _wvoice(voice))  # remembered for the next topic-3 videos
+    if preset is None and not text:
+        return auto_chain(cid, reply(voice_review_msg(cid, note)), approve_wisdom_voice)
     return reply(voice_review_msg(cid, note))
 
 
@@ -1824,6 +1901,8 @@ def wisdom_music_step(cid: int, music: str | None = None) -> dict:
     elif music:
         pick = music
     prepare_wisdom_audio(cid, music=pick, mix=True)
+    if music is None:
+        return auto_chain(cid, reply(wisdom_music_msg(cid)), approve_wisdom_music)
     return reply(wisdom_music_msg(cid))
 
 
@@ -1857,7 +1936,9 @@ def render_wisdom(cid: int) -> dict:
                                   "sub_style": st["sub"], **music_level_override(item)}}
         path = wisdom.render(sc, img, meta, DATA / "videos" / f"{cid}_{now_ts()}", cfg)
         with LOCK:
-            DB_.update_content(cid, video_path=str(path), status="video_review", error=None)
+            sc2 = DB_.get_content(cid)["script"]
+            sc2["auto"] = False  # the video is ready: publishing is always the owner's call
+            DB_.update_content(cid, video_path=str(path), status="video_review", error=None, script=sc2)
         dur = video._duration(path)
         drive_note = upload_video_drive(cid, path)
         cap = (f"🎞 <b>Video #{cid}</b> · {esc(sc['title'])} · {dur:.0f}s{drive_note}\n\n{esc(item['caption'])}")
@@ -1882,6 +1963,36 @@ def render_wisdom(cid: int) -> dict:
         HEAVY.release()
 
 
+OPEN_HINT = {"kyuc": "MỘT ký ức tuổi thơ 8x 9x thật cụ thể (một đồ vật, trò chơi, món ăn, âm thanh hay khoảnh khắc) sống "
+                     "lại qua các nhân vật",
+             "giadinh": "một tình huống gia đình cụ thể, đời thường, ngày nay"}
+
+
+def fresh_idea(item: dict) -> dict:
+    """🔄 Viết bản khác (no feedback): a NEW idea — the next pillar that differs from the current one, every earlier
+    title avoided, the rejected version named — keeping only the chosen length."""
+    old_idea, sc = item["idea"] or {}, item["script"] or {}
+    topic = topic_of(old_idea)
+    pillars = (wcfg() if topic == "loiday" else topics_cfg().get("giadinh") or {} if topic == "giadinh"
+               else niche()).get("pillars") or ["Gia đình"]
+    key = f"{topic}_pillar"
+    with LOCK:
+        k = int((DB_.kv_get(key) or {}).get("i") or 0)
+        for step in range(len(pillars)):
+            theme = pillars[(k + step) % len(pillars)]
+            if theme != old_idea.get("theme"):
+                break
+        DB_.kv_set(key, {"i": k + step + 1})
+    idea = {"topic": topic, "theme": theme, "open": True, "avoid": [*topic_titles(topic), sc.get("title", "")],
+            "not_like": f"{sc.get('title', '')} — {old_idea.get('theme', '')} — {sc.get('lesson', '')}"[:400]}
+    if topic in OPEN_HINT:
+        idea["open_hint"] = OPEN_HINT[topic]
+    for k2 in ("scenes", "target_sec", "plan_id", "plan_day_id"):
+        if old_idea.get(k2):
+            idea[k2] = old_idea[k2]
+    return idea
+
+
 def rewrite_script(cid: int, feedback: str | None, message_id: int | None = None) -> dict:
     with LOCK:
         item = DB_.get_content(cid)
@@ -1894,6 +2005,22 @@ def rewrite_script(cid: int, feedback: str | None, message_id: int | None = None
             return reply(msg("⏳ Đang viết lại…"))
         BUSY.add(f"c{cid}")
     try:
+        if not feedback:  # a completely new idea, not another take on the same one
+            idea = fresh_idea(item)
+            if is_wisdom(item["script"]):
+                script, caption = _write_wisdom(idea)
+            else:
+                script, caption = _write(idea, content_bible({**item, "idea": idea}),
+                                         ((active_plan() or {}).get("data") or {}).get("patterns") or [])
+            idea["title"] = script["title"]
+            with LOCK:
+                old_audio = (item["script"] or {}).get("audio") or {}
+                if not is_wisdom(script):
+                    script["audio"] = {k: old_audio[k] for k in ("music", "music_db") if k in old_audio}
+                DB_.update_content(cid, idea=idea, script=script, caption=caption)
+            if not is_wisdom(script):
+                _try_prepare_audio(cid)
+            return reply(clear_buttons(message_id), msg(f"✍️ Chủ đề mới: <b>{esc(idea['theme'])}</b>"), script_messages(cid))
         if is_wisdom(item["script"]):
             script, caption = _write_wisdom(item["idea"], feedback=feedback, previous=item["script"])
             with LOCK:
@@ -3600,7 +3727,7 @@ def publish_status(cid: int) -> dict:
 
 # ====================================================================== commands
 
-APP_VERSION = "30/11/2026 · tự nhập kịch bản (cả 3 chủ đề) rồi tự chạy tiếp, nút tự nhập ở mọi bước"
+APP_VERSION = "03/12/2026 · viết chủ đề khác hoàn toàn mới, tự nhập kịch bản → tự chạy tiếp các bước"
 
 
 def status_text() -> str:
@@ -3823,7 +3950,7 @@ def tg_button(body: dict = BODY, x_worker_token: str = TOKEN) -> dict:
         "pa": lambda: approve_plan(n, mid),
         "pr": lambda: _redo_plan(n, None, mid),
         "sa": lambda: approve_script(n, mid),
-        "sr": lambda: reply(clear_buttons(mid), msg("⏳ Đang viết bản khác…"),
+        "sr": lambda: reply(clear_buttons(mid), msg("⏳ Đang viết kịch bản với chủ đề hoàn toàn mới…"),
                             next_step={"action": "rewrite", "id": n}),
         "sx": lambda: _set_status(n, "script_review", "script_rejected", mid,
                                   f"❌ Đã bỏ kịch bản #{n}. Gõ /kichban để viết kịch bản ngày tiếp theo."),
@@ -3857,6 +3984,7 @@ def tg_button(body: dict = BODY, x_worker_token: str = TOKEN) -> dict:
         "vd": lambda: reply(describe_voice_prompt(n)),
         "id": lambda: reply(describe_image_prompt(n)),
         "we": lambda: reply(script_edit_msg(n)),
+        "ab": lambda: toggle_auto(n, mid),
         "ml": lambda: reply(music_choices_msg(n)),
         "mp": lambda: reply(upload_music_prompt(n)),
         "mc": lambda: choose_track(n, mid),
