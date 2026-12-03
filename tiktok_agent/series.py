@@ -262,10 +262,12 @@ def write_script(niche: dict, bible: dict, idea: dict, patterns: list[str], scen
     parts.append("Viết thêm thumb_text (chữ to trên ảnh bìa, 3–7 từ, nêu bật thông điệp) và closing_line (câu kết hiện "
                  "trên màn hình ở cuối video, 6–14 từ, đọng lại cảm xúc của thông điệp; khác câu thoại cuối).")
     if idea.get("open"):  # topic without a monthly plan: the writer picks the situation itself
-        parts.append(f"Chủ đề lần này: {niche.get('name', '')}. Trụ cột: {idea.get('theme', '')}. TỰ CHỌN một tình huống "
-                     "gia đình cụ thể, đời thường, ngày nay thuộc trụ cột này (đặt title, hook, lesson phù hợp). Tránh "
-                     "trùng các video đã làm:\n<done>\n" + json.dumps(idea.get("avoid") or [], ensure_ascii=False)
-                     + "\n</done>")
+        hint = idea.get("open_hint") or "một tình huống gia đình cụ thể, đời thường, ngày nay"
+        parts.append(f"Chủ đề lần này: {niche.get('name', '')}. Trụ cột: {idea.get('theme', '')}. TỰ CHỌN {hint} thuộc trụ "
+                     "cột này (đặt title, hook, lesson phù hợp). Tránh trùng các video đã làm:\n<done>\n"
+                     + json.dumps(idea.get("avoid") or [], ensure_ascii=False) + "\n</done>"
+                     + (f"\nPHẢI KHÁC HẲN bản vừa bị bỏ (chủ đề, tình huống, đồ vật, hook): {idea['not_like']}"
+                        if idea.get("not_like") else ""))
     parts.append("Thoại như người Việt nói thật ngoài đời (xưng hô đúng vai: con – mẹ, cháu – bà, anh – em…), có cảm "
                  "xúc, không văn vẻ, không giảng giải. "
                  + (" ".join((niche.get("caption_hint") or "").split()) or DEFAULT_CAPTION))
@@ -311,7 +313,8 @@ def write_wisdom(niche: dict, idea: dict, target_sec: int, owner_notes: list[str
         "giải, liệt kê, cảm thán dồn dập, từ Hán Việt khó hiểu.",
         "KHÔNG có thoại nhân vật, không tên nhân vật. Không trích dẫn hay gán câu nói cho danh nhân, tôn giáo hay sách "
         "cụ thể.",
-        "Tránh trùng các video đã làm:\n<done>\n" + json.dumps(idea.get("avoid") or [], ensure_ascii=False) + "\n</done>",
+        "Tránh trùng các video đã làm:\n<done>\n" + json.dumps(idea.get("avoid") or [], ensure_ascii=False) + "\n</done>"
+        + (f"\nPHẢI KHÁC HẲN bản vừa bị bỏ (góc cạnh, hình ảnh, hook): {idea['not_like']}" if idea.get("not_like") else ""),
         "Viết image_prompt_en cho MỘT ảnh nền dọc 9:16 gợi đúng thông điệp (để trống phần dưới cho phụ đề), "
         "image_query_en, thumb_text, closing_line, music_mood.",
     ]
