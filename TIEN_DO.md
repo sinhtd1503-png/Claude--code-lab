@@ -1,6 +1,6 @@
 # Tiến độ dự án — TikTok Content Agent
 
-_Cập nhật: 30/11/2026_
+_Cập nhật: 03/12/2026_
 
 ## 🔄 Lệnh cập nhật VPS (sao chép và dán vào Termius)
 
@@ -126,7 +126,28 @@ Xây agent tự động cho kênh TikTok ngách **tuổi thơ, kỷ niệm gia �
 - **`/kehoach` hỏi chọn nhân vật bằng ảnh trước:** chưa có ảnh nhân vật → bot hướng dẫn gửi ảnh (chú thích tên – vai) hoặc bấm "✨ Để AI tự tạo nhân vật"; đã có ảnh → lập kế hoạch với đúng các nhân vật đó
 - Đã kiểm thử trong Docker (căn thời gian, phụ đề, bản nghe thử, đổi nhạc/giọng, dùng lại giọng đã duyệt khi ghép) và thử edge-tts thật với giọng tiếng Việt
 
-### 📌 Tóm tắt thay đổi hôm nay (30/11/2026) — Tự nhập kịch bản cho cả 3 chủ đề rồi tự chạy tiếp; nút tự nhập ở mọi bước
+### 📌 Tóm tắt thay đổi hôm nay (03/12/2026) — Viết chủ đề khác hoàn toàn mới; tự nhập kịch bản xong tự chạy tiếp
+- **Yêu cầu / lỗi chủ kênh báo:**
+  - Bấm viết lại kịch bản thì nội dung vẫn loanh quanh chủ đề cũ; cần chủ đề hoàn toàn mới.
+  - Tự nhập kịch bản xong thì bị treo ở bước duyệt nhạc nền.
+- **Nguyên nhân:**
+  - Nút 🔄 chỉ yêu cầu "bản khác nhưng vẫn cùng ý tưởng".
+  - Mô phỏng luồng tự nhập không thấy lỗi kỹ thuật: bot gửi bản nghe thử nhạc rồi **dừng chờ bấm ✅**, trong khi chủ kênh cần bot tự chạy tiếp.
+- **Đã làm (PR #49):**
+  - **🔄 Viết chủ đề khác** (cả 3 chủ đề):
+    - Trụ cột mới, khác trụ cột vừa bỏ; tránh mọi tiêu đề đã làm; bản vừa bỏ được ghi rõ là "phải khác hẳn".
+    - Giữ độ dài đã chọn.
+    - Trả lời tin kịch bản bằng góp ý thì vẫn sửa trên cùng ý tưởng.
+  - **Tự nhập kịch bản → tự chạy tiếp:** các bước sau tự duyệt theo lựa chọn hiện tại, vẫn gửi bản xem/nghe thử.
+    - Chủ đề 3: chạy tới **video thành phẩm**. Không tạo được ảnh thì dừng xin ảnh; gửi ảnh xong chạy tiếp.
+    - Chủ đề 1–2: tự duyệt nhạc nền và chữ, dừng ở **chọn cách tạo clip**.
+    - **Đăng TikTok luôn chờ chủ kênh bấm.**
+    - Nút **🖐 Tôi muốn duyệt từng bước** để tắt (bấm lại để bật).
+  - `/trangthai` → 🔖 Phiên bản `03/12/2026 · …`.
+- **Kiểm thử:** thêm `test_round7` (15 kiểm tra); `test_round5` và `test_round6` chạy chế độ duyệt từng bước. PR #49 tự merge khi cả 18 bộ test đạt.
+- **Cần chủ kênh kiểm tra:** nếu trước đây hoàn toàn **không có tin nhạc nền** nào gửi tới sau khi tự nhập (chứ không phải chỉ dừng chờ bấm), gửi ảnh chụp màn hình để tìm lỗi khác.
+
+### 📌 Tóm tắt thay đổi 30/11/2026 — Tự nhập kịch bản cho cả 3 chủ đề rồi tự chạy tiếp; nút tự nhập ở mọi bước
 - **Yêu cầu của chủ kênh:**
   - Trả lời tin nhắn để sửa lời đọc nhưng hệ thống không chạy các bước tiếp theo.
   - Muốn kịch bản của chủ đề nào cũng có nút tự nhập; nhập xong, trả lời là hệ thống chạy tiếp tới khi đăng TikTok.
@@ -467,7 +488,7 @@ Xây agent tự động cho kênh TikTok ngách **tuổi thơ, kỷ niệm gia �
 
 ## 📋 Các bước cần cấu hình tiếp
 
-1. ~~Cập nhật VPS~~ — đã làm 30/11 → kiểm tra `/trangthai` thấy **🔖 Phiên bản: 30/11/2026 · …**. Lần sau có bản mới: chạy lại lệnh đầu file. Kiểm tra `.env` trên VPS có `GEMINI_API_KEY` để dùng ảnh nền và giọng AI theo mô tả.
+1. **Cập nhật VPS** sau khi PR #49 merge (lệnh đầu file) → `/trangthai` phải thấy **🔖 Phiên bản: 03/12/2026 · …**. Kiểm tra `.env` trên VPS có `GEMINI_API_KEY` để dùng ảnh nền và giọng AI theo mô tả.
 2. `/font` → chọn font cho chữ đầu video, phụ đề, câu kết (xem ảnh minh hoạ).
 3. `/giong` → kiểm tra đang chọn **Khớp giọng nhân vật**.
 4. `/nhac` → có ít nhất 1 bài nhạc nền không bản quyền.
