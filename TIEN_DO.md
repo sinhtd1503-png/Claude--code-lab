@@ -126,7 +126,19 @@ Xây agent tự động cho kênh TikTok ngách **tuổi thơ, kỷ niệm gia �
 - **`/kehoach` hỏi chọn nhân vật bằng ảnh trước:** chưa có ảnh nhân vật → bot hướng dẫn gửi ảnh (chú thích tên – vai) hoặc bấm "✨ Để AI tự tạo nhân vật"; đã có ảnh → lập kế hoạch với đúng các nhân vật đó
 - Đã kiểm thử trong Docker (căn thời gian, phụ đề, bản nghe thử, đổi nhạc/giọng, dùng lại giọng đã duyệt khi ghép) và thử edge-tts thật với giọng tiếng Việt
 
-### 📌 Tóm tắt thay đổi hôm nay (14/12/2026) — Khuôn đọc mới cho chủ đề 3 · Lời răn dạy
+### 📌 Tóm tắt thay đổi 14/12/2026 (tối) — Giọng mẫu: đọc bằng đúng giọng trong file mẫu
+- **Yêu cầu của chủ kênh:** giọng đọc theo khuôn vẫn chưa ưng; thêm phương án gửi **file giọng đọc mẫu**, hệ thống sao chép giọng đó cho video. Chủ kênh chọn **tự chạy trên VPS (miễn phí)**; giọng mẫu là của **người khác đã đồng ý**.
+- **Đã làm (nhánh `feat/giong-mau`):**
+  - Mô hình **VieNeu-TTS v3 Turbo** (tiếng Việt, sao chép giọng từ vài giây mẫu; mã và mô hình Apache-2.0, được dùng cho nội dung thương mại), chạy CPU trong worker. Lần đầu tự tải mô hình vào `data/hf_cache` (còn nguyên khi dựng lại container).
+  - Gửi mẫu: `/giongmau` → trả lời tin bằng file ghi âm hoặc **tin nhắn thoại**; hoặc trả lời tin **bước giọng đọc** của một video; hoặc gửi file kèm chú thích `giọng mẫu Tên`. File nhạc bình thường vẫn vào thư viện nhạc.
+  - **Xác nhận đồng ý bắt buộc:** bot chỉ dùng mẫu sau khi bấm **✅ Tôi xác nhận** (người nói là bạn hoặc đã đồng ý; lời xác nhận lưu kèm mẫu). **❌ Huỷ** xoá file.
+  - Bot tự cắt đoạn tham chiếu ≤ 8 giây rõ nhất, đo **khoảng ngắt của người nói** (giữa vế, giữa câu) và dùng thay khoảng ngắt của khuôn; **giữ nhịp nói** của giọng mẫu, **không EQ/nén**, chỉ chuẩn âm lượng -16 LUFS. Vẫn đọc từng vế nên phụ đề khớp.
+  - Giọng mẫu thành giọng mặc định chủ đề 3, có trong **🎙 Giọng khác**; `/giongmau` để xem, ▶️ dùng, 🗑 xoá. `/giongdoc` vẫn chỉnh được độ dài ngắt.
+  - n8n: tin nhắn thoại và chú thích file âm thanh được chuyển tới worker (cần cập nhật workflow — lệnh đầu file đã có `UPDATE_WORKFLOW=1`).
+- **Kiểm thử:** thêm `tests/test_giong_mau.py` (29 kiểm tra, mô hình giả lập theo đúng API VieNeu); `test_khuondoc` 52/52, `test_sua_loi_doc` 14/14 vẫn đạt.
+- **Chưa thử với mô hình thật** (máy dev không cài được gói mới): sau khi cập nhật VPS, gửi 1 file mẫu và nghe thử. Dựng lại image worker sẽ lâu hơn và nặng hơn (thêm ONNX Runtime); lần đọc đầu tiên chờ tải mô hình.
+
+### 📌 Tóm tắt thay đổi 14/12/2026 — Khuôn đọc mới cho chủ đề 3 · Lời răn dạy
 - **Yêu cầu của chủ kênh:** áp một "khuôn đọc" mới cho giọng đọc Lời răn dạy: nhịp, ngắt, ngữ điệu, màu âm (không nhái giọng ai).
 - **Đã làm (nhánh `feat/khuon-doc-loiday`):**
   - **Khuôn đọc** lưu ở `config.yaml` → `topics.loiday.style`: tốc độ 4.2 âm tiết/giây (2 câu đầu 3.2), vế 6–8 âm tiết, lặng 0.25s giữa vế / 0.4s giữa câu / 1.0s trước câu kết, -16 LUFS, nhạc nền thấp hơn giọng 15 dB.

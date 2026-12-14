@@ -269,6 +269,11 @@ topics:
       lra: 3
       true_peak: -1.5
       music_below_voice_db: 15      # nhạc nền thấp hơn giọng 14–16 dB (vẫn ducking như cũ)
+      clone:                        # GIỌNG MẪU (/giongmau): đọc bằng đúng giọng trong file mẫu (VieNeu-TTS trên VPS)
+        keep_pace: true             # giữ nhịp nói tự nhiên của giọng mẫu (không kéo về 3.2/4.2 âm tiết/giây)
+        pauses_from_sample: true    # khoảng ngắt đo từ chính file mẫu
+        eq: false                   # không EQ/nén: giữ nguyên màu giọng, chỉ chuẩn âm lượng -16 LUFS
+        precision: "fp32"           # "int8" nhanh gấp ~1.7 lần nhưng cần CPU hỗ trợ VNNI
     # Mô tả giọng gửi cho Gemini TTS / ElevenLabs (tiếng Anh) khi giọng AI không có mô tả riêng
     voice_en: >-
       Read in Vietnamese with a Northern accent. A warm, deep, close-to-the-microphone male voice of a man who has
