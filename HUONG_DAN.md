@@ -308,6 +308,8 @@ Mỗi lần bạn bấm **Duyệt kịch bản**, hệ thống cập nhật mộ
         người mẹ trẻ, dịu dàng, hơi nghẹn ngào*. Có `GEMINI_API_KEY`: hệ thống **tạo giọng AI mới** (Gemini TTS, 30
         giọng gốc + chỉ dẫn cách đọc) và gửi nghe thử (≈ $0.02/phút lời đọc, lần đầu hỏi duyệt ngân sách). Chưa có
         key: chỉ chỉnh được nam/nữ, độ trầm, tốc độ.
+        Mọi giọng đều đọc theo **khuôn đọc** (từng vế 6–8 âm tiết, ngắt đều, 2 câu đầu chậm, -16 LUFS) — nghe thử và
+        chỉnh khuôn bằng `/giongdoc`.
      4. **🎵 Nhạc nền** (nghe giọng + nhạc đúng như video): **🎵 Bài khác**, **📚 Chọn trong thư viện**, **🔇 Không
         nhạc**, **📤 Tải bài mới** (gửi file mp3 trả lời tin đó → bot ghép thử ngay), hoặc **✍️ Mô tả nhạc** →
         **Trả lời** bằng mô tả, vd *piano chậm sâu lắng, nhỏ hơn* — bot chọn bài hợp nhất **trong thư viện nhạc của
@@ -453,6 +455,7 @@ Mỗi lần bạn bấm **Duyệt kịch bản**, hệ thống cập nhật mộ
 | `/font` | Xem/đổi font chữ đầu video, phụ đề, câu kết (ảnh minh hoạ); `/font ket pacifico` đặt nhanh |
 | `/nhanvat` | 6 nhân vật cố định: ảnh mẫu, ngoại hình, cách nói (Trả lời thẻ để sửa) |
 | `/giong` | Nghe/đổi giọng từng nhân vật; `/giong Ông pitch -10 rate -5` hoặc `/giong Bé Na cao hơn` để nhập cao độ/tốc độ |
+| `/giongdoc` | Khuôn đọc của chủ đề 3 Lời răn dạy: **🔊 Nghe thử khuôn đọc** (2 câu mẫu), chỉnh nhanh cao độ, tốc độ, độ dài ngắt; `/giongdoc pitch -12 rate -18 ngat 1.2`, `/giongdoc macdinh` |
 | `/themnv Tên - vai` | Thêm nhân vật mới (vd `/themnv Cô Lan - cô giáo`); hoặc gửi ảnh chú thích `Tên - vai` → ➕ Nhân vật mới |
 | 📷 Gửi ảnh + chú thích | Ảnh mẫu cho một nhân vật, chú thích là tên, vd `Ông`, `Bé Na` |
 | `/nhac` | Thư viện nhạc nền; gửi file mp3/m4a vào chat để thêm |

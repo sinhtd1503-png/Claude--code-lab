@@ -278,8 +278,13 @@ def write_script(niche: dict, bible: dict, idea: dict, patterns: list[str], scen
 class WisdomScript(BaseModel):
     title: str = Field(description="Tiêu đề ngắn, tiếng Việt")
     hook: str = Field(description="Câu mở đầu chạm thẳng vào lòng người (chính là câu đọc đầu tiên)")
-    lines: list[str] = Field(description="Lời đọc, theo thứ tự: mỗi phần tử là MỘT câu hoặc một ý ngắn (6–22 từ), "
-                                         "tiếng Việt, câu đầu = hook; tổng số từ đúng theo thời lượng yêu cầu")
+    lines: list[str] = Field(description="Lời đọc, theo thứ tự: mỗi phần tử là MỘT câu gồm 2–3 vế, mỗi vế 6–8 âm "
+                                         "tiết, các vế ngăn bằng dấu phẩy; tiếng Việt, câu đầu = hook; tổng số âm "
+                                         "tiết đúng theo thời lượng yêu cầu")
+    doc_phrases: list[str] = Field(default_factory=list,
+                                   description="Cùng số phần tử, cùng thứ tự với lines: CHÍNH câu đó (giữ nguyên chữ và "
+                                               "dấu câu), chèn ' | ' giữa các vế để giọng đọc ngắt, vd 'Ngày nhỏ, | ta "
+                                               "mong mau lớn, | để được đi thật xa.'")
     lesson: str = Field(description="Thông điệp, 1 câu")
     image_prompt_en: str = Field(description="TIẾNG ANH, 40–80 từ. MỘT hình ảnh nền tĩnh, giàu biểu tượng, gợi đúng "
                                              "thông điệp (vd đôi tay già nắm tay trẻ nhỏ bên hiên nhà; mâm cơm còn "
@@ -295,16 +300,24 @@ class WisdomScript(BaseModel):
 
 
 def write_wisdom(niche: dict, idea: dict, target_sec: int, owner_notes: list[str], feedback: str | None = None,
-                 previous: dict | None = None) -> WisdomScript:
-    words = int(target_sec * 2.3)  # a calm, slow reading voice ≈ 2.3 Vietnamese words per second
+                 previous: dict | None = None, style: dict | None = None) -> WisdomScript:
+    """`style` = the reading template (config loiday.style): the length is sized to its pace and pauses."""
+    from . import khuondoc
+    b = khuondoc.length_budget(target_sec, khuondoc.settings(style))
+    lo, hi = b["phrase_syllables"]
     parts = [
         f"Viết lời đọc cho MỘT video TikTok ~{target_sec} giây thuộc chủ đề '{niche.get('name', '')}', trụ cột: "
         f"{idea.get('theme', '')}. Tự chọn MỘT góc cạnh cụ thể của mối quan hệ trong gia đình thuộc trụ cột này.",
-        f"Độ dài: video {target_sec} giây → khoảng {max(20, words - 12)}–{words + 8} từ (KHÔNG vượt quá), chia thành "
-        f"{max(3, words // 15)}–{max(5, words // 9)} câu ngắn (mỗi câu là một phần tử của lines, đọc chậm, có nhịp "
-        "nghỉ). Cấu trúc: (1) hook chạm vào lòng người; (2) một hình ảnh đời thường ai cũng nhận ra; "
+        f"Độ dài: video {target_sec} giây → khoảng {b['syllables_min']}–{b['syllables_max']} âm tiết (tiếng, KHÔNG vượt "
+        f"quá), chia thành {b['sentences_min']}–{b['sentences_max']} câu (mỗi câu là một phần tử của lines). "
+        "Cấu trúc: (1) hook chạm vào lòng người; (2) một hình ảnh đời thường ai cũng nhận ra; "
         "(3) sự thật ta hay quên; (4) một lời nhắc nhẹ nhàng để làm ngay hôm nay. Văn nói, giàu hình ảnh, không văn "
         "vẻ sáo rỗng, không giáo điều, không phán xét; xưng 'ta', 'chúng ta' hoặc nói trống.",
+        f"NHỊP CÂU (bắt buộc, để giọng đọc ngắt đúng khuôn): câu ngắn; mỗi câu gồm 2–3 VẾ ngăn bằng dấu phẩy, mỗi vế "
+        f"{lo}–{hi} âm tiết (đếm từng tiếng). 2 câu ĐẦU mở chậm rãi, dẫn dắt người nghe vào chuyện. CÂU CUỐI ngắn "
+        "(1–2 vế), mang tính khẳng định, đọng lại. Ghi doc_phrases: cùng số phần tử với lines, mỗi phần tử là chính "
+        "câu đó với ' | ' chèn giữa các vế (giữ nguyên chữ và dấu câu), vd 'Ngày nhỏ, | ta mong mau lớn, | để được đi "
+        "thật xa.'",
         "GIỌNG VĂN: lời của một người đã đi qua nhiều năm tháng, nói chậm, điềm tĩnh, thấm thía — để người nghe dừng "
         "lại chiêm nghiệm. Mỗi câu phải có sức nặng: một hình ảnh đời thường thật cụ thể (bát cơm nguội, chiếc ghế "
         "trống, tiếng dép của mẹ ngoài hiên…), một nghịch lý hay một sự thật ta chỉ hiểu khi đã muộn, một câu lắng "

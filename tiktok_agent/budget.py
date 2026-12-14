@@ -29,7 +29,8 @@ LABELS = {"claude": "Claude API (viết kế hoạch & kịch bản)",
           "apify": "Apify (quét kênh đối thủ)",
           "gemini_video": "Gemini API (tạo clip AI tự động)",
           "gemini_image": "Gemini API (tạo ảnh nền – Lời răn dạy)",
-          "gemini_tts": "Gemini API (giọng đọc theo mô tả – Lời răn dạy)"}
+          "gemini_tts": "Gemini API (giọng đọc theo mô tả – Lời răn dạy)",
+          "elevenlabs_tts": "ElevenLabs (giọng đọc theo mô tả – Lời răn dạy)"}
 
 
 class BudgetNeeded(Exception):

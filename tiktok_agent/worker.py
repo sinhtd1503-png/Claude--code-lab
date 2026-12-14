@@ -32,7 +32,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 
 import hashlib
 
-from . import audio, content, dialogue, fonts, gdrive, scraper, series, video, wisdom
+from . import audio, content, dialogue, fonts, gdrive, khuondoc, scraper, series, video, wisdom
 from .ai_video import AIAuthError, AIBudgetExceeded, AIPolicyError, AIQuotaError, AIVideoSource
 from .budget import LABELS, Budget, BudgetNeeded
 from .cast import Cast, bible_characters, deaccent, norm_pitch, norm_rate, norm_voice, parse_edit, parse_voice
@@ -48,6 +48,7 @@ log = logging.getLogger("worker")
 S = load_settings(os.getenv("AGENT_CONFIG") or None)
 TZ = ZoneInfo(S["schedule"]["timezone"])
 DATA = S.data_dir.resolve()
+os.environ.setdefault("KHUONDOC_CACHE", str(DATA))  # ElevenLabs voices designed from a description are kept here
 DB_ = DB(DATA / "agent.db")
 DRIVE = (gdrive.GDrive(DB_, os.environ["GOOGLE_CLIENT_ID"], os.environ["GOOGLE_CLIENT_SECRET"])
          if os.getenv("GOOGLE_CLIENT_ID") and os.getenv("GOOGLE_CLIENT_SECRET") else None)
@@ -196,6 +197,7 @@ HELP = ("🤖 <b>Trợ lý kênh TikTok</b>\n\n"
         "/ngansach – chi phí tháng này\n"
         "/nhanvat – 6 nhân vật cố định (ảnh mẫu, ngoại hình, cách nói)\n"
         "/giong – nghe/chọn giọng từng nhân vật; /giong Ông pitch -10 rate -5 – nhập cao độ/tốc độ\n"
+        "/giongdoc – khuôn đọc Lời răn dạy: nghe thử, chỉnh nhanh cao độ, tốc độ, độ dài ngắt\n"
         "/themnv Tên - vai – thêm nhân vật mới (vd /themnv Cô Lan - cô giáo)\n"
         "📷 Gửi ảnh + chú thích tên nhân vật (vd 'Ông', 'Bé Na') – ảnh mẫu (gửi 1 lần, dùng mãi)\n"
         "/nhac – thư viện nhạc nền (gửi file mp3 để thêm)\n"
@@ -613,10 +615,10 @@ def wisdom_script_messages(cid: int, item: dict) -> list[dict]:
     sc, idea = item["script"], item["idea"]
     lines = [f"📝 <b>Kịch bản #{cid}</b> · {TOPIC_LABEL['loiday']} · <i>{esc(idea.get('theme', ''))}</i>",
              f"<b>{esc(sc['title'])}</b>", "", "🎙 <b>Lời đọc:</b>"]
-    lines += [f"{i}. {esc(s['narration'])}" for i, s in enumerate(sc["scenes"], 1)]
-    words = sum(len(s["narration"].split()) for s in sc["scenes"])
+    lines += [f"{i}. {esc(s.get('doc') or s['narration'])}" for i, s in enumerate(sc["scenes"], 1)]
+    syl, secs = reading_estimate(sc)
     lines += ["", f"⏱ Thời lượng chọn: <b>{idea.get('target_sec') or wcfg().get('target_sec', 60)} giây</b> · bài đọc "
-                  f"≈ {words} từ ≈ {words / 2.3:.0f} giây đọc chậm",
+                  f"≈ {syl} âm tiết ≈ {secs:.0f} giây đọc theo khuôn" + (" (dấu | = chỗ ngắt vế)" if khuon_on() else ""),
               f"🖼 <b>Ý tưởng ảnh nền:</b> <i>{esc(sc.get('image_prompt_en', ''))}</i>"]
     if sc.get("music_mood"):
         lines.append(f"🎵 <b>Không khí nhạc gợi ý:</b> {esc(sc['music_mood'])}")
@@ -660,9 +662,10 @@ def script_edit_msg(cid: int) -> list[dict]:
     auto_off = bool((item["script"] or {}).get("auto_off"))
     toggle = kb([("⏩ Tự chạy tiếp sau khi nhập" if auto_off else "🖐 Tôi muốn duyệt từng bước", f"ab:{cid}")])
     if wis:
-        text = "\n".join(s["narration"] for s in item["script"]["scenes"])
+        text = "\n".join(s.get("doc") or s["narration"] for s in item["script"]["scenes"])
         head = msg(f"✍️ <b>#{cid} · Tự nhập lời đọc</b> {tag}\n1) Chạm vào khung dưới để <b>sao chép</b> lời đọc hiện tại "
-                   "(hoặc soạn mới hoàn toàn).\n2) Sửa theo ý. <b>Mỗi dòng là một câu đọc</b> và một dòng phụ đề.\n"
+                   "(hoặc soạn mới hoàn toàn).\n2) Sửa theo ý. <b>Mỗi dòng là một câu đọc</b>; dấu <code>|</code> đánh "
+                   "chỗ ngắt vế (không bắt buộc — thiếu thì bot tự chia vế 6–8 tiếng).\n"
                    "3) <b>Trả lời (Reply)</b> tin này hoặc tin chứa lời đọc bên dưới bằng <b>toàn bộ</b> lời đọc mới.\n"
                    "Bot dùng nguyên văn rồi <b>tự chạy tiếp</b> các bước sau (ảnh nền → chữ → giọng → nhạc → video).")
     else:
@@ -806,27 +809,41 @@ def apply_wisdom_edit(cid: int, text: str) -> dict:
         if len(lines) < 2 or sum(len(x.split()) for x in lines) < 12:
             return reply(msg("⚠️ Lời đọc quá ngắn. Hãy dán toàn bộ lời đọc, mỗi câu một dòng."))
         sc = item["script"]
-        sc["scenes"] = [{"narration": ln} for ln in lines]
-        sc["hook"] = lines[0]
+        sc["scenes"] = [{"narration": khuondoc.clean(ln), **({"doc": " ".join(ln.split())} if "|" in ln else {})}
+                        for ln in lines]
+        sc["hook"] = sc["scenes"][0]["narration"]
         sc["edited_by_owner"] = True
-        if item["status"] == "script_review":
-            sc["auto"] = not sc.get("auto_off")
+        # the owner wrote it: the following steps run by themselves (unless they chose "🖐 duyệt từng bước"),
+        # whatever step the video was at
+        sc["auto"] = not sc.get("auto_off")
         DB_.update_content(cid, script=sc)
         status = item["status"]
-    words = sum(len(x.split()) for x in lines)
+    syl, secs = reading_estimate(sc)
     target = int(item["idea"].get("target_sec") or wcfg().get("target_sec", 60))
-    note = (f"✅ Đã lưu lời đọc bạn sửa: {len(lines)} câu, {words} từ ≈ {words / 2.3:.0f} giây đọc chậm "
+    note = (f"✅ Đã lưu lời đọc bạn sửa: {len(lines)} câu, {syl} âm tiết ≈ {secs:.0f} giây đọc "
             f"(thời lượng chọn: {target} giây).")
+    how = (" ⏩ Bot tự chạy tiếp và tự duyệt các bước sau (tới video); đăng TikTok vẫn chờ bạn bấm." if is_auto(cid)
+           else " Bạn duyệt từng bước như thường.")
     if status == "voice_review":
-        return reply(msg(note + " ⏳ Đang đọc lại…"), next_step={"action": "wvoice", "id": cid})
+        return reply(msg(note + how + " ⏳ Đang đọc lại…"), next_step={"action": "wvoice", "id": cid})
     if status == "music_review":
-        return reply(msg(note + " ⏳ Đang đọc lại và ghép nhạc…"), next_step={"action": "wmusicstep", "id": cid})
-    if status == "script_review":  # the owner wrote it: approve it and run the next steps
+        return reply(msg(note + how + " ⏳ Đang đọc lại và ghép nhạc…"), next_step={"action": "wmusicstep", "id": cid})
+    if status == "script_review":  # approve it and run the next steps
         nxt = approve_script(cid, None)
-        how = (" ⏩ Bot tự chạy tiếp và tự duyệt các bước sau (ảnh → chữ → giọng → nhạc → video); đăng TikTok vẫn chờ "
-               "bạn bấm." if is_auto(cid) else " Bạn duyệt từng bước như thường.")
         return reply(msg(note + how), nxt["messages"], next_step=nxt.get("next"))
-    return reply(msg(note + " Bot sẽ đọc lời mới ở bước giọng đọc."))
+    # image / font step: the new text is read at the voice step; show the step the video is at again (its old
+    # message may be far up the chat) and, when running by itself, approve it and go on
+    head = reply(msg(note + how + " Lời mới sẽ được đọc ở bước giọng đọc."))
+    if status == "font_review":
+        return auto_chain(cid, reply(head["messages"], wisdom_font_msg(cid)), approve_fonts)
+    with LOCK:
+        has_image = bool(((DB_.get_content(cid)["script"].get("wisdom") or {}).get("image")))
+    if has_image:
+        return auto_chain(cid, reply(head["messages"], image_review_msg(cid)), _auto_image_fonts)
+    # no background yet: it is being made (it continues by itself when ready) or the bot asked for a photo
+    return reply(head["messages"], manual_image_msg(
+        cid, "🖼 Video đang chờ <b>ảnh nền</b>: nếu bot đang tạo ảnh, xong sẽ tự chạy tiếp; nếu bot đã xin ảnh, trả lời "
+             "tin dưới bằng một ảnh (hoặc bấm 🔄 / 🖼)."))
 
 
 def script_messages(cid: int) -> list[dict]:
@@ -971,7 +988,15 @@ def music_level_override(item: dict) -> dict:
 
 
 def cfg_for(item: dict) -> dict:
-    return {**S.raw, "video": {**S.raw.get("video", {}), **music_level_override(item)}}
+    vid = {**S.raw.get("video", {})}
+    if is_wisdom((item or {}).get("script")) and khuon_on():
+        # reading template: the music bed sits 14–16 dB under the voice (config loiday.style.music_below_voice_db)
+        vid["music_below_voice_db"] = float(khuondoc.settings(wstyle())["music_below_voice_db"])
+    db = float((((item or {}).get("script") or {}).get("audio") or {}).get("music_db") or 0)
+    if db:
+        vid["music_below_voice_db"] = float(vid.get("music_below_voice_db", 12)) - db
+        vid["music_volume"] = round(float(vid.get("music_volume", 0.22)) * 10 ** (db / 20), 4)
+    return {**S.raw, "video": vid}
 
 
 def music_text(cid: int, text: str) -> dict:
@@ -1317,12 +1342,53 @@ def wcfg() -> dict:
     return topics_cfg().get("loiday") or {}
 
 
+KHUON_KEY = "khuon_doc"   # the owner's quick tweaks of the reading template (/giongdoc)
+
+
+def wstyle() -> dict:
+    """The reading template (config loiday.style); {} = the built-in defaults. The default voice's own rate
+    (loiday.voice.rate) is the reference: that voice reads at exactly the template's rates."""
+    st = dict(wcfg().get("style") or {})
+    ref = (wcfg().get("voice") or {}).get("rate")
+    if ref is not None and (st.get("edge") or {}).get("voice_rate_ref_pct") is None:
+        st["edge"] = {**(st.get("edge") or {}), "voice_rate_ref_pct": khuondoc._int(ref, -15)}
+    return st
+
+
+def wtweaks() -> dict:
+    with LOCK:
+        return DB_.kv_get(KHUON_KEY) or {}
+
+
+def khuon_on() -> bool:
+    return bool(khuondoc.settings(wstyle()).get("enabled", True))
+
+
+def reading_estimate(sc: dict) -> tuple[int, float]:
+    """(syllables, seconds of reading) of a topic-3 script with the current template (pauses included)."""
+    lines = khuondoc.reading_lines(sc)
+    syl = sum(khuondoc.syllables(khuondoc.clean(x)) for x in lines)
+    if not khuon_on():
+        return syl, syl / 2.3
+    st = khuondoc.settings(wstyle(), wtweaks())
+    return syl, khuondoc.expected_duration(khuondoc.plan(lines, st), st)
+
+
 def _write_wisdom(idea: dict, feedback=None, previous=None) -> tuple[dict, str]:
     w = series.write_wisdom(topic_niche("loiday"), idea, int(idea.get("target_sec") or wcfg().get("target_sec", 60)),
                             owner_notes(),
-                            feedback=feedback, previous=previous).model_dump()
-    lines = [ln.strip() for ln in w.pop("lines") if ln.strip()]
-    script = {"kind": "wisdom", **w, "scenes": [{"narration": ln} for ln in lines]}
+                            feedback=feedback, previous=previous, style=wstyle()).model_dump()
+    raw = [ln.strip() for ln in w.pop("lines")]
+    marks = w.pop("doc_phrases", None) or []
+    marks = marks if len(marks) == len(raw) else []
+    scenes = []
+    for k, ln in enumerate(raw):
+        if not ln:
+            continue
+        ln = khuondoc.clean(ln)
+        doc = khuondoc.doc_line(ln, marks[k] if marks else None)
+        scenes.append({"narration": ln, **({"doc": doc} if doc else {})})
+    script = {"kind": "wisdom", **w, "scenes": scenes}
     if previous and previous.get("wisdom"):  # keep the owner's picks (style/voice) across rewrites
         script["wisdom"] = {k: v for k, v in previous["wisdom"].items() if k in ("style", "voice")}
     caption = script["caption"] + "\n\n" + " ".join(f"#{h.lstrip('#')}" for h in script["hashtags"])
@@ -1672,7 +1738,12 @@ def cycle_sub(cid: int, mid: int | None) -> dict:
 
 
 def _wvoice(p: dict) -> dict:
-    """A voice spec in canonical form: edge-tts {voice, pitch, rate} or Gemini {engine, name, style}."""
+    """A voice spec in canonical form: edge-tts {voice, pitch, rate}, Gemini {engine, name, style} or
+    ElevenLabs {engine, voice_id, style} (style = the voice description; empty = the template's voice_en)."""
+    if (p or {}).get("engine") == "elevenlabs":
+        out = {"engine": "elevenlabs", "style": " ".join(str(p.get("style") or "").split())}
+        vid = str(p.get("voice_id") or os.getenv("ELEVENLABS_VOICE_ID") or "").strip()
+        return {**out, "voice_id": vid} if vid else out
     if (p or {}).get("engine") == "gemini":
         name = p.get("name") if p.get("name") in wisdom.GEMINI_VOICES else "Charon"
         return {"engine": "gemini", "name": name, "style": " ".join(str(p.get("style") or "").split())}
@@ -1684,11 +1755,20 @@ def gemini_ok() -> bool:
     return bool(os.getenv("GEMINI_API_KEY"))
 
 
+def elevenlabs_ok() -> bool:
+    return bool(os.getenv("ELEVENLABS_API_KEY"))
+
+
+def engine_ok(v: dict) -> bool:
+    e = (v or {}).get("engine")
+    return e not in ("gemini", "elevenlabs") or (gemini_ok() if e == "gemini" else elevenlabs_ok())
+
+
 def wisdom_voice_default() -> dict:
     with LOCK:
         kv = DB_.kv_get(WVOICE_KEY) or {}
     base = wcfg().get("voice") or {"voice": "vi-VN-NamMinhNeural", "pitch": "-10Hz", "rate": "-12%"}
-    if kv.get("engine") == "gemini" and gemini_ok():
+    if kv.get("engine") in ("gemini", "elevenlabs") and engine_ok(kv):
         return _wvoice(kv)
     return _wvoice({**base, **{k: kv[k] for k in ("voice", "pitch", "rate") if kv.get(k)}})
 
@@ -1696,7 +1776,7 @@ def wisdom_voice_default() -> dict:
 def wvoice_presets() -> list[tuple[str, dict]]:
     out = []
     for p in wcfg().get("voices") or []:
-        if p.get("engine") == "gemini" and not gemini_ok():
+        if not engine_ok(p):
             continue
         out.append((p.get("label") or "", _wvoice(p)))
     return out or [("", wisdom_voice_default())]
@@ -1709,6 +1789,8 @@ def voice_label(v: dict) -> str:
         return hit
     if v.get("engine") == "gemini":
         return f"AI Gemini – giọng {v['name']} ({wisdom.GEMINI_VOICES.get(v['name'], '')})"
+    if v.get("engine") == "elevenlabs":
+        return "AI ElevenLabs – " + (v.get("style")[:80] if v.get("style") else "giọng theo mô tả của khuôn đọc")
     return f"{VOICE_LABELS.get(v['voice'], v['voice'])}, cao độ {v['pitch']}, tốc độ {v['rate']}"
 
 
@@ -1717,21 +1799,28 @@ def _wisdom_meta(cid: int, sc: dict, voice: dict) -> tuple[dict, str]:
     d = DATA / "audio" / str(cid) / "wisdom"
     d.mkdir(parents=True, exist_ok=True)
     a = sc.get("audio") or {}
-    h = _narr_hash(json.dumps(voice, sort_keys=True), "", wisdom.narrations(sc))
+    style, tweaks = (wstyle(), wtweaks()) if khuon_on() else (None, None)
+    key = json.dumps({"v": voice, "khuon": [style, tweaks]}, sort_keys=True, ensure_ascii=False) if style is not None \
+        else json.dumps(voice, sort_keys=True)
+    h = _narr_hash(key, "", khuondoc.reading_lines(sc) if style is not None else wisdom.narrations(sc))
     mf = d / "narration.json"
     if a.get("hash") == h and mf.is_file() and (d / "narration.mp3").is_file():
         return {**json.loads(mf.read_text(encoding="utf-8")), "path": str(d / "narration.mp3")}, h
-    if voice.get("engine") == "gemini":
-        words = sum(len(x.split()) for x in wisdom.narrations(sc))
-        usd = round(float(wcfg().get("tts_usd_per_min", 0.02)) * max(0.5, words / 2.3 / 60), 4)
+    model = wcfg().get("tts_model") or "gemini-2.5-flash-preview-tts"
+    svc = {"gemini": "gemini_tts", "elevenlabs": "elevenlabs_tts"}.get(voice.get("engine") or "")
+    if svc:
+        _, secs = reading_estimate(sc)
+        per_min = float(wcfg().get("tts_usd_per_min" if svc == "gemini_tts" else "elevenlabs_usd_per_min",
+                                   0.02 if svc == "gemini_tts" else 0.15))
+        usd = round(per_min * max(0.5, secs / 60), 4)
         with LOCK:
-            BUDGET.ensure("gemini_tts", usd, f"Giọng đọc AI theo mô tả cho #{cid} (≈ ${usd:.3f}).",
+            BUDGET.ensure(svc, usd, f"Giọng đọc AI theo mô tả cho #{cid} (≈ ${usd:.3f}).",
                           resume={"action": "wvoice", "id": cid})
-        meta = wisdom.voice_track(sc, voice, d, wcfg().get("tts_model") or "gemini-2.5-flash-preview-tts")
+        meta = wisdom.voice_track(sc, voice, d, model, style=style, tweaks=tweaks)
         with LOCK:
-            BUDGET.record("gemini_tts", usd, f"#{cid} giọng đọc")
+            BUDGET.record(svc, usd, f"#{cid} giọng đọc")
         return meta, h
-    return wisdom.voice_track(sc, voice, d), h
+    return wisdom.voice_track(sc, voice, d, model, style=style, tweaks=tweaks), h
 
 
 def prepare_wisdom_audio(cid: int, voice: dict | None = None, music: str | None = None, mix: bool = False) -> dict:
@@ -1853,6 +1942,137 @@ def approve_wisdom_voice(cid: int, mid: int | None) -> dict:
                                          "giọng + nhạc…"), next_step={"action": "wmusicstep", "id": cid})
 
 
+# ---------------------------------------------------------------- topic 3: the reading template (/giongdoc)
+
+KD_BUTTONS = {1: ("pitch_shift_hz", -2), 2: ("pitch_shift_hz", 2), 3: ("rate_shift_pct", -5), 4: ("rate_shift_pct", 5),
+              5: ("pause_scale", -0.15), 6: ("pause_scale", 0.15)}
+
+
+def _kd_set(**changes) -> dict:
+    t = {**wtweaks(), **changes}
+    t["pitch_shift_hz"] = max(-30, min(30, int(t.get("pitch_shift_hz", 0))))
+    t["rate_shift_pct"] = max(-30, min(30, int(t.get("rate_shift_pct", 0))))
+    t["pause_scale"] = round(max(0.4, min(2.5, float(t.get("pause_scale", 1.0)))), 2)
+    with LOCK:
+        DB_.kv_set(KHUON_KEY, t)
+    return t
+
+
+def _kd_buttons() -> dict:
+    return kb([("🔊 Nghe thử khuôn đọc", "kd:0")],
+              [("🔉 Cao độ −2Hz", "kd:1"), ("🔊 Cao độ +2Hz", "kd:2")],
+              [("🐢 Chậm hơn 5%", "kd:3"), ("🐇 Nhanh hơn 5%", "kd:4")],
+              [("⏸ Ngắt ngắn hơn", "kd:5"), ("⏸ Ngắt dài hơn", "kd:6")],
+              [("♻️ Về mặc định", "kd:7")])
+
+
+def khuon_text(note: str = "") -> str:
+    st = khuondoc.settings(wstyle(), wtweaks())
+    v = wisdom_voice_default()
+    e, p = st["edge"], khuondoc.pauses(st)
+    ph = khuondoc.plan(["a b c d e f g, h i j k l m n.", "a b c d e f g.", "a b c d e f g.", "a b c d e f g."], st,
+                       v if not v.get("engine") else None)
+    body = next(x for x in ph if not x["intro"])
+    edge = not v.get("engine")
+    lines = ["🎙 <b>Khuôn đọc · Lời răn dạy</b> [KHUONDOC]" + ("" if st.get("enabled", True) else
+                                                                " — <b>đang tắt</b> (config loiday.style.enabled)"),
+             "Chỉ áp nhịp, ngắt, ngữ điệu và màu âm cho giọng đọc của kênh (không nhái giọng người khác).", "",
+             f"🗣 Giọng: <b>{esc(voice_label(v))}</b>"]
+    if edge:
+        lines.append(f"🎚 Cao độ: <b>{ph[0]['pitch'] - int(e['head_pitch_up_hz']):+d}Hz</b>, vế đầu mỗi câu "
+                     f"+{int(e['head_pitch_up_hz'])}Hz (mở rồi hạ giọng) · mục tiêu ~{st['pitch_hz_median']} Hz")
+        lines.append(f"⏩ Tốc độ: 2 câu đầu <b>{ph[0]['rate']:+d}%</b>, phần sau <b>{body['rate']:+d}%</b> → canh về "
+                     f"{st['intro_speed_syl_per_s']} / {st['speed_syl_per_s']} âm tiết/giây")
+    else:
+        lines.append(f"⏩ Tốc độ canh về {st['intro_speed_syl_per_s']} (2 câu đầu) / {st['speed_syl_per_s']} âm tiết/giây"
+                     " (giọng AI: cao độ theo mô tả giọng)")
+    lines += [f"⏸ Ngắt: giữa vế <b>{p['phrase']:.2f}s</b> · giữa câu <b>{p['sentence']:.2f}s</b> · trước câu kết "
+              f"<b>{p['closing']:.2f}s</b>",
+              f"🔈 Màu âm: {esc(str(st.get('timbre', '')))}; {st['loudness_lufs']:g} LUFS (LRA ≤ {st['lra']:g}); nhạc nền "
+              f"thấp hơn giọng ~{st['music_below_voice_db']:g} dB", "",
+              "Gõ nhanh: <code>/giongdoc pitch -12 rate -18 ngat 1.2</code> (cao độ nền Hz, tốc độ phần sau %, hệ số "
+              "độ dài ngắt), <code>/giongdoc macdinh</code> để về mặc định. Áp dụng cho các bài đọc chủ đề 3 từ giờ."]
+    if note:
+        lines += ["", note]
+    return "\n".join(lines)
+
+
+def khuon_cmd(text: str = "") -> dict:
+    """/giongdoc → the template panel; /giongdoc pitch -12 rate -18 ngat 1.2 → set; /giongdoc macdinh → reset."""
+    arg = deaccent(text.partition(" ")[2].strip().lower())
+    if not arg:
+        return reply(msg(khuon_text(), _kd_buttons()))
+    if re.search(r"mac ?dinh|reset", arg):
+        with LOCK:
+            DB_.kv_set(KHUON_KEY, {})
+        return reply(msg(khuon_text("♻️ Đã về khuôn mặc định."), _kd_buttons()))
+    st = khuondoc.settings(wstyle())
+    v = wisdom_voice_default()
+    changes, notes = {}, []
+    ph = khuondoc.plan(["a b c d e f g, h i j k l m n."] * 3, st, v if not v.get("engine") else None)
+    if m := re.search(r"(?:pitch|cao(?: do)?)\s*([+-]?\d+)", arg):
+        changes["pitch_shift_hz"] = int(m.group(1)) - (ph[0]["pitch"] - int(st["edge"]["head_pitch_up_hz"]))
+        notes.append(f"cao độ nền {int(m.group(1)):+d}Hz")
+    if m := re.search(r"(?:rate|toc(?: do)?)\s*([+-]?\d+)", arg):
+        changes["rate_shift_pct"] = int(m.group(1)) - ph[-1]["rate"]
+        notes.append(f"tốc độ phần sau {int(m.group(1)):+d}%")
+    if m := re.search(r"(?:ngat|pause)\s*(\d+(?:[.,]\d+)?)", arg):
+        changes["pause_scale"] = float(m.group(1).replace(",", "."))
+        notes.append(f"độ dài ngắt ×{changes['pause_scale']:g}")
+    if not changes:
+        return reply(msg("🤔 Chưa hiểu. Ví dụ: <code>/giongdoc pitch -12 rate -18 ngat 1.2</code> hoặc "
+                         "<code>/giongdoc macdinh</code>.", _kd_buttons()))
+    _kd_set(**changes)
+    return reply(msg(khuon_text("✅ Đã chỉnh: " + esc(", ".join(notes)) + ". Bấm 🔊 để nghe thử."), _kd_buttons()))
+
+
+def khuon_button(n: int, mid: int | None) -> dict:
+    if n == 0:
+        return reply(msg("⏳ Đang đọc thử 2 câu mẫu theo khuôn…"), next_step={"action": "kdsample"})
+    if n == 7:
+        with LOCK:
+            DB_.kv_set(KHUON_KEY, {})
+        return reply(clear_buttons(mid), msg(khuon_text("♻️ Đã về khuôn mặc định."), _kd_buttons()))
+    if n not in KD_BUTTONS:
+        return reply()
+    key, step = KD_BUTTONS[n]
+    t = wtweaks()
+    cur = float(t.get(key, 1.0 if key == "pause_scale" else 0))
+    _kd_set(**{key: cur + step})
+    return reply(clear_buttons(mid), msg(khuon_text("✅ Đã chỉnh. Bấm 🔊 để nghe thử."), _kd_buttons()))
+
+
+def khuon_sample() -> dict:
+    """Two sample sentences read with the current voice + template → an audio message with the same buttons."""
+    st = wstyle()
+    lines = list(khuondoc.settings(st).get("sample_lines") or khuondoc.DEFAULTS["sample_lines"])[:2]
+    voice = wisdom_voice_default()
+    svc = {"gemini": "gemini_tts", "elevenlabs": "elevenlabs_tts"}.get(voice.get("engine") or "")
+    usd = 0.01
+    if svc:
+        with LOCK:
+            BUDGET.ensure(svc, usd, "Nghe thử khuôn đọc (2 câu mẫu).", resume={"action": "kdsample"})
+    root = DATA / "audio" / "khuondoc"
+    d = root / f"sample_{now_ts()}_{secrets.token_hex(2)}"
+    meta = khuondoc.read(lines, voice, d, st, wtweaks(),
+                         model=wcfg().get("tts_model") or "gemini-2.5-flash-preview-tts")
+    if svc:
+        with LOCK:
+            BUDGET.record(svc, usd, "nghe thử khuôn đọc")
+    for old in root.glob("sample_*"):
+        if old != d and old.is_dir():
+            for f in old.iterdir():
+                f.unlink(missing_ok=True)
+            old.rmdir()
+    r = meta.get("report") or {}
+    fit = r.get("speech_fit") or {}
+    cap = (f"🔊 <b>Nghe thử khuôn đọc</b> [KHUONDOC] · {meta['duration']:.1f}s\n🗣 {esc(voice_label(voice))}\n"
+           + "".join(f"⏩ {'2 câu đầu' if k == 'intro' else 'phần sau'}: {x['measured']} → {x['target']} âm tiết/giây\n"
+                     for k, x in fit.items())
+           + (f"🔈 {r['loudness'].get('output_i')} LUFS" if (r.get("loudness") or {}).get("output_i") is not None else ""))
+    return reply(media("audio", Path(meta["path"]), cap, _kd_buttons()))
+
+
 # ---------------------------------------------------------------- topic 3: background music step
 
 def wisdom_music_msg(cid: int, note: str = "") -> dict:
@@ -1932,8 +2152,8 @@ def render_wisdom(cid: int) -> dict:
         music = a.get("music") if "music" in a else rel(Path(pick_music(cid))) if pick_music(cid) else ""
         mpath = (str(DATA / music) if music and not Path(music).is_absolute() else music) or ""
         st = ws.get("style") or wisdom_style()
-        cfg = {**S.raw, "video": {**S.raw.get("video", {}), "background_music": mpath, "fonts": st["fonts"],
-                                  "sub_style": st["sub"], **music_level_override(item)}}
+        cfg = {**S.raw, "video": {**cfg_for(item)["video"], "background_music": mpath, "fonts": st["fonts"],
+                                  "sub_style": st["sub"]}}
         path = wisdom.render(sc, img, meta, DATA / "videos" / f"{cid}_{now_ts()}", cfg)
         with LOCK:
             sc2 = DB_.get_content(cid)["script"]
@@ -3727,7 +3947,7 @@ def publish_status(cid: int) -> dict:
 
 # ====================================================================== commands
 
-APP_VERSION = "03/12/2026 · viết chủ đề khác hoàn toàn mới, tự nhập kịch bản → tự chạy tiếp các bước"
+APP_VERSION = "14/12/2026 · khuôn đọc mới cho Lời răn dạy (/giongdoc)"
 
 
 def status_text() -> str:
@@ -3917,6 +4137,7 @@ def tg_command(body: dict = BODY, x_worker_token: str = TOKEN) -> dict:
              "/nhanvat": lambda: characters(str(body.get("text", ""))), "/tiktok": tiktok_links, "/nhac": lambda: reply(music_list()),
              "/phongcach": lambda: style_cmd(str(body.get("text", ""))),
              "/drive": drive_cmd, "/giong": lambda: voice_cmd_text(str(body.get("text", ""))),
+             "/giongdoc": lambda: khuon_cmd(str(body.get("text", ""))),
              "/themnv": lambda: add_cast_cmd(str(body.get("text", ""))),
              "/clip": lambda: resend_prompts(str(body.get("text", ""))),
              "/tansuat": lambda: frequency_cmd(str(body.get("text", ""))),
@@ -4006,6 +4227,7 @@ def tg_button(body: dict = BODY, x_worker_token: str = TOKEN) -> dict:
         "cy": lambda: delete_cast_char(n, mid, True),
         "nop": lambda: reply(clear_buttons(mid)),
         "gm": lambda: set_voice_mode(n, mid),
+        "kd": lambda: khuon_button(n, mid),
         "gp": lambda: voice_sample(n),
         "gv": lambda: cycle_voice(n, mid),
         "ge": lambda: ask_voice_edit(n),
@@ -4200,6 +4422,8 @@ def cont(body: dict = BODY, x_worker_token: str = TOKEN) -> dict:
         return _safe(wisdom_image, int(n), str(body.get("extra") or "")[:1500], str(body.get("source") or "auto"))
     if action == "wvoice":
         return _safe(wisdom_voice_step, int(n), body.get("preset"), body.get("music"), body.get("text"))
+    if action == "kdsample":
+        return _safe(khuon_sample)
     if action == "wmusicstep":
         return _safe(wisdom_music_step, int(n), body.get("music"))
     if action == "ownscript":
