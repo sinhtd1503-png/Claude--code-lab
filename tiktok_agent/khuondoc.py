@@ -31,7 +31,7 @@ from .video import _duration, _run
 
 log = logging.getLogger(__name__)
 
-SR = 24000          # working rate (edge-tts and Gemini TTS both speak at 24 kHz)
+SR = 48000          # working rate (edge-tts/Gemini speak at 24 kHz, VieNeu at 48 kHz: keep the full band)
 OUT_SR = 48000
 PAD = 0.04          # kept around each phrase's first/last word (breath of the consonants); counted inside the pause
 FADE = 0.008
@@ -61,6 +61,11 @@ DEFAULTS: dict = {
     "voice_en": ("Read in Vietnamese with a Northern accent. A warm, deep, close-to-the-microphone male voice of a "
                  "man who has lived a long life; calm and unhurried, short phrases, gentle pauses, each phrase "
                  "opening slightly higher and settling down at its end."),
+    # giọng mẫu (engine "clone", voice copied from a sample recording): keep it as recorded
+    "clone": {"keep_pace": True,           # the speaker's own pace, no stretching to the template's speeds
+              "pauses_from_sample": True,  # pauses measured in the sample instead of pause_phrase/pause_sentence
+              "eq": False,                 # no EQ / compression: only the loudness is set (-16 LUFS, peak-limited)
+              "precision": "fp32"},        # VieNeu on CPU: fp32, or int8 (faster, needs a VNNI CPU)
     "sample_lines": ["Có những điều | ta chỉ hiểu ra | khi đã đi qua năm tháng.",
                      "Như bát cơm mẹ để phần, | vẫn còn ấm | mỗi lần ta về muộn."],
 }
@@ -262,7 +267,7 @@ def _stretch(x: np.ndarray, factor: float) -> np.ndarray:
 
 
 def _speech_words(x: np.ndarray, text: str) -> list[dict]:
-    """No word timings (Gemini/ElevenLabs, already trimmed to the speech): spread the words over the phrase,
+    """No word timings (Gemini/ElevenLabs/giọng mẫu; `x` = the audible part): spread the words over the phrase,
     weighted by length so long words get more time."""
     toks = clean(text).split()
     d = x.size / SR
@@ -287,6 +292,8 @@ def read(lines: list[str], voice: dict, workdir: Path, style: dict | None = None
     s = settings(style, tweaks)
     workdir.mkdir(parents=True, exist_ok=True)
     engine = voice.get("engine") or "edge"
+    if engine == "clone":
+        s = clone_settings(s, voice)
     phrases = plan(lines, s, voice)
     if not phrases:
         raise ValueError("Không có lời đọc")
@@ -301,10 +308,12 @@ def read(lines: list[str], voice: dict, workdir: Path, style: dict | None = None
         if words:  # keep the spoken words + PAD, and never cut sound the word timings missed (a consonant's decay)
             a = max(0.0, min(words[0]["start"] - PAD, on - 0.01))
             b = min(x.size / SR, max(words[-1]["end"] + PAD, off + 0.01))
-        else:  # already trimmed to the speech
-            a, b = 0.0, x.size / SR
-            words = _speech_words(x, ph["text"])
+        else:  # no word timings: keep the audible part (+ a breath), spread the words over it
+            a, b = max(0.0, on - 0.01), min(x.size / SR, off + 0.01)
         seg = x[int(a * SR):int(b * SR)]
+        if not words:  # times in the decoded phrase, like word boundaries (they are made relative to `a` below)
+            words = [{**w, "start": w["start"] + on, "end": w["end"] + on}
+                     for w in _speech_words(x[int(on * SR):int(off * SR)], ph["text"])]
         ws = [{"text": w["text"], "start": w["start"] - a, "end": w["end"] - a} for w in words]
         parts.append({"x": seg, "words": ws})
     # 2) pace: intro and body measured separately, stretched (pitch kept) when off by more than the tolerance
@@ -364,12 +373,14 @@ def read(lines: list[str], voice: dict, workdir: Path, style: dict | None = None
     _write_wav(raw, y)
     shift = pitch_correction(raw, words_out, s, voice) if engine == "edge" else 0.0
     out = workdir / "narration.mp3"
-    loud = polish(raw, out, s, shift)
+    natural = engine == "clone" and not s["clone"].get("eq", False)
+    loud = polish(raw, out, s, shift, natural=natural)
     raw.unlink(missing_ok=True)
     dur = _duration(out)
     scenes = [{"start": a, "end": b} for _, (a, b) in sorted(sent_span.items())]
     report = {"expected_sec": round(expected_duration(phrases, s), 2), "speech_fit": fit,
-              "pitch_shift_semitones": round(shift, 2), "loudness": loud, "phrases": len(phrases)}
+              "pitch_shift_semitones": round(shift, 2), "loudness": loud, "phrases": len(phrases),
+              "eq": not natural, "pauses": pauses(s)}
     meta = {"file": out.name, "duration": dur, "engine": engine, "voice": voice.get("voice") or voice.get("name"),
             "style": "khuon_doc", "scenes": scenes, "cues": cues, "words": words_out,
             "phrases": [{k: ph[k] for k in ("sentence", "text", "rate", "pitch", "pause", "intro")} for ph in phrases],
@@ -406,7 +417,28 @@ def _write_wav(path: Path, x: np.ndarray, sr: int = SR) -> None:
 
 # ---------------------------------------------------------------- engines
 
+def clone_settings(s: dict, voice: dict) -> dict:
+    """A sample voice keeps its own pace and pauses (the owner's /giongdoc pause scale still applies)."""
+    s = copy.deepcopy(s)
+    c = s.get("clone") or {}
+    if c.get("keep_pace", True):
+        s["speed_fit"] = False
+    p = voice.get("pauses") or {}
+    if c.get("pauses_from_sample", True) and p.get("phrase") and p.get("sentence"):
+        s["pause_phrase"], s["pause_sentence"] = float(p["phrase"]), float(p["sentence"])
+        s["pause_before_closing"] = max(float(s["pause_before_closing"]), float(p["sentence"]) + 0.3)
+    return s
+
+
 def _default_synth(engine: str, voice: dict, s: dict, model: str) -> Synth:
+    if engine == "clone":
+        from . import voiceclone
+
+        def clone(ph: dict, out: Path):
+            f = voiceclone.synth(_tts_text(ph["text"]), str(voice["id"]), Path(voice["ref"]), out,
+                                 str((s.get("clone") or {}).get("precision") or "fp32"))
+            return f, []
+        return clone
     if engine == "gemini":
         from . import wisdom
 
@@ -511,9 +543,12 @@ def eq_chain(s: dict, semitones: float = 0.0) -> str:
             "acompressor=threshold=0.1:ratio=3:attack=15:release=250:makeup=1.5:knee=4")
 
 
-def polish(src: Path, out: Path, s: dict, semitones: float = 0.0) -> dict:
-    """EQ + light compression, then loudness to `loudness_lufs` (two passes: measure, then apply)."""
+def polish(src: Path, out: Path, s: dict, semitones: float = 0.0, natural: bool = False) -> dict:
+    """EQ + light compression, then loudness to `loudness_lufs` (two passes: measure, then apply).
+    natural=True (sample voice): no EQ, no compression — only a plain gain to the loudness, peaks limited."""
     i, lra, tp = float(s["loudness_lufs"]), float(s["lra"]), float(s["true_peak"])
+    if natural:
+        return _gain_to(src, out, i, tp)
     pre = eq_chain(s, semitones)
     p = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(src), "-af",
                         f"{pre},loudnorm=I={i}:LRA={lra}:TP={tp}:print_format=json", "-f", "null", "-"],
@@ -533,6 +568,18 @@ def polish(src: Path, out: Path, s: dict, semitones: float = 0.0) -> dict:
     m = re.search(r"\{[^{}]*\"output_i\"[^{}]*\}", p.stderr)
     j = json.loads(m.group()) if m else {}
     return {k: _num(j.get(k)) for k in ("input_i", "output_i", "output_lra", "output_tp", "normalization_type")}
+
+
+def _gain_to(src: Path, out: Path, target: float, tp: float) -> dict:
+    """Loudness by a plain gain (the voice's own dynamics and colour untouched) + a peak limiter."""
+    before = lufs(src)
+    gain = (target - before) if math.isfinite(before) else 0.0
+    p = subprocess.run(["ffmpeg", "-hide_banner", "-y", "-i", str(src), "-af",
+                        f"volume={gain:.2f}dB,alimiter=limit={10 ** (tp / 20):.4f}:level=disabled,aresample={OUT_SR}",
+                        "-ac", "1", "-c:a", "libmp3lame", "-b:a", "192k", str(out)], capture_output=True, text=True)
+    if p.returncode:
+        raise RuntimeError(f"ffmpeg loudness lỗi: {p.stderr[-400:]}")
+    return {"input_i": _num(before), "output_i": _num(lufs(out)), "normalization_type": "gain"}
 
 
 def _finite(v) -> bool:

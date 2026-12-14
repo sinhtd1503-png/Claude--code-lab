@@ -167,6 +167,8 @@ def voice_track(script: dict, voice: dict, workdir: Path, model: str = "gemini-2
     joined with the template's pauses, then polished (khuondoc.read) — for edge-tts, Gemini TTS and ElevenLabs.
     Without: engine "gemini" = a described voice (one call per line, so every subtitle is timed to its own
     sentence); otherwise edge-tts in one pass with word timings."""
+    if voice.get("engine") == "clone":  # giọng mẫu is only read phrase by phrase
+        return khuondoc.read(khuondoc.reading_lines(script), voice, workdir, style or {}, tweaks, model=model)
     if style is not None and khuondoc.settings(style).get("enabled", True):
         return khuondoc.read(khuondoc.reading_lines(script), voice, workdir, style, tweaks, model=model)
     if voice.get("engine") == "gemini":
