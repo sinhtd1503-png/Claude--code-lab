@@ -245,6 +245,36 @@ topics:
     image:
       model: "gemini-2.5-flash-image"    # tạo ảnh nền bằng Gemini (cần GEMINI_API_KEY); không có key → ảnh Pixabay
       usd_per_image: 0.04                # ("imagen-*" chỉ chạy trên Vertex AI, không dùng với khoá AI Studio)
+    # KHUÔN ĐỌC: chỉ áp nhịp, ngắt, ngữ điệu, màu âm cho giọng đọc của kênh (KHÔNG nhái giọng người khác).
+    # Mỗi câu được chia vế (6–8 âm tiết), đọc TỪNG VẾ riêng rồi ghép với khoảng lặng chính xác. Chỉnh nhanh: /giongdoc
+    style:
+      enabled: true
+      pitch_hz_median: 108          # cao độ trung vị mục tiêu (giọng nam mặc định; lệch > 0.75 cung thì kéo về, tối đa ±2)
+      speed_syl_per_s: 4.2          # tốc độ khi nói (âm tiết/giây, không tính khoảng lặng)
+      intro_speed_syl_per_s: 3.2    # 2 câu đầu chậm rãi, dẫn dắt
+      intro_sentences: 2
+      phrase_syllables: [6, 8]      # mỗi vế 6–8 âm tiết
+      pause_phrase: 0.25            # lặng giữa các vế (giây)
+      pause_sentence: 0.4           # lặng giữa các câu
+      pause_before_closing: 1.0     # lặng trước câu kết
+      contour: {head_up_semitones: 1.5, tail: "fall"}   # đầu vế cao hơn ~1.5 cung, cuối vế hạ giọng
+      edge:                         # edge-tts: đọc từng vế; vế đầu câu cao hơn 8Hz để có ngữ điệu mở/hạ
+        voice: "vi-VN-NamMinhNeural"
+        pitch_hz: -10
+        intro_rate_pct: -25         # 2 câu đầu
+        rate_pct: -15               # phần còn lại
+        head_pitch_up_hz: 8
+      timbre: "trầm ấm, sát micro"  # hậu kỳ: highpass 70Hz, +3dB ở 150Hz, -2dB quanh 3–5kHz, lowpass 9kHz, nén nhẹ 3:1
+      loudness_lufs: -16
+      lra: 3
+      true_peak: -1.5
+      music_below_voice_db: 15      # nhạc nền thấp hơn giọng 14–16 dB (vẫn ducking như cũ)
+    # Mô tả giọng gửi cho Gemini TTS / ElevenLabs (tiếng Anh) khi giọng AI không có mô tả riêng
+    voice_en: >-
+      Read in Vietnamese with a Northern accent. A warm, deep, close-to-the-microphone male voice of a man who has
+      lived a long life; calm and unhurried, short phrases, gentle pauses, each phrase opening slightly higher and
+      settling down at its end.
+    elevenlabs_usd_per_min: 0.15    # ước tính chi phí ElevenLabs cho 1 phút lời đọc
     voice: {voice: "vi-VN-NamMinhNeural", pitch: "-10Hz", rate: "-12%"}   # giọng đọc mặc định (trầm ấm)
     voices:                   # nút "🎙 Giọng khác" xoay vòng các giọng này
       - {label: "Nam trầm ấm", voice: "vi-VN-NamMinhNeural", pitch: "-10Hz", rate: "-12%"}
@@ -256,6 +286,9 @@ topics:
          style: "Read in Vietnamese with a Northern accent, like a wise elderly grandfather telling his grandchildren a life lesson, deep warm slightly husky voice, slow, gentle pauses"}
       - {label: "AI – Người mẹ dịu dàng", engine: gemini, name: "Vindemiatrix",
          style: "Read in Vietnamese with a Northern accent, like a gentle loving mother speaking softly at night, warm, calm, slow, tender"}
+      # Giọng ElevenLabs (chỉ hiện khi có ELEVENLABS_API_KEY): style trống = dùng voice_en ở trên; có voice_id
+      # (hoặc ELEVENLABS_VOICE_ID) thì đọc bằng giọng đó, không có thì tạo giọng 1 lần từ mô tả rồi nhớ lại
+      - {label: "AI – ElevenLabs theo khuôn", engine: elevenlabs, style: ""}
 
 content:
   target_duration_sec: 24     # độ dài video mong muốn (kênh mẫu: 15–30 giây)
@@ -405,6 +438,10 @@ budget:
     gemini_tts:               # tuỳ chọn: giọng đọc theo mô tả (Gemini TTS) cho chủ đề 3, ~$0.02 / phút lời đọc
       free_monthly_usd: 0
       suggest_monthly_usd: 1
+      options_usd: [1, 2, 5]
+    elevenlabs_tts:           # tuỳ chọn: giọng đọc ElevenLabs cho chủ đề 3 (cần ELEVENLABS_API_KEY)
+      free_monthly_usd: 0
+      suggest_monthly_usd: 2
       options_usd: [1, 2, 5]
     gemini_image:             # tuỳ chọn: tạo ảnh nền cho chủ đề 3 (Lời răn dạy) bằng Gemini; không có → ảnh Pixabay
       free_monthly_usd: 0

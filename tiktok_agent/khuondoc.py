@@ -1,0 +1,557 @@
+"""Khuôn đọc (reading template) for topic 3 – "Những lời răn dạy".
+
+It shapes only the DELIVERY of our own TTS voice: rhythm, phrasing, pauses, intonation and tone colour. It never
+clones anybody's voice. Config: `topics.loiday.style` in config.yaml (missing keys fall back to DEFAULTS).
+
+How a reading is made:
+  1. every sentence is cut into phrases ("vế") of ~6–8 syllables: the writer marks them with " | " (doc_phrases),
+     otherwise they are cut at commas and then evenly;
+  2. EACH phrase is read on its own (edge-tts: the first two sentences slower, the first phrase of every sentence a
+     little higher so the sentence opens and then settles; Gemini TTS / ElevenLabs: the described voice `voice_en`);
+  3. the phrases are trimmed to their spoken words, sped up / slowed down a little (pitch kept) so the measured pace
+     matches `intro_speed_syl_per_s` / `speed_syl_per_s`, and joined with exact silences (pause_*);
+  4. the voice is polished (EQ, light compression, loudness -16 LUFS / LRA 3) and every word timing is moved onto
+     the new timeline, so subtitles (and karaoke word timings) follow the voice.
+"""
+from __future__ import annotations
+
+import copy
+import json
+import logging
+import math
+import re
+import subprocess
+import wave
+from pathlib import Path
+from typing import Callable
+
+import numpy as np
+
+from .video import _duration, _run
+
+log = logging.getLogger(__name__)
+
+SR = 24000          # working rate (edge-tts and Gemini TTS both speak at 24 kHz)
+OUT_SR = 48000
+PAD = 0.04          # kept around each phrase's first/last word (breath of the consonants); counted inside the pause
+FADE = 0.008
+MAX_CUE_WORDS = 8
+
+DEFAULTS: dict = {
+    "enabled": True,
+    "pitch_hz_median": 108,          # target median pitch of the default (male) voice
+    "pitch_fit": True,               # pull the median pitch towards it (only for the default edge voice, ±2 semitones)
+    "speed_syl_per_s": 4.2,          # pace while speaking (syllables per second, pauses excluded)
+    "intro_speed_syl_per_s": 3.2,    # the first `intro_sentences` sentences: slower, leading the listener in
+    "intro_sentences": 2,
+    "speed_fit": True,               # stretch each part (pitch kept) so the measured pace matches the target
+    "speed_fit_tolerance": 0.04,
+    "phrase_syllables": [6, 8],
+    "pause_phrase": 0.25,            # between phrases of one sentence
+    "pause_sentence": 0.4,           # between sentences
+    "pause_before_closing": 1.0,     # before the closing sentence
+    "contour": {"head_up_semitones": 1.5, "tail": "fall"},
+    # edge-tts: pitch = the chosen voice's pitch (default -10Hz); rates below are for the default voice, a voice
+    # picked slower/faster than `voice_rate_ref_pct` (the default voice's own rate) moves both by the difference
+    "edge": {"voice": "vi-VN-NamMinhNeural", "pitch_hz": -10, "intro_rate_pct": -25, "rate_pct": -15,
+             "head_pitch_up_hz": 8, "voice_rate_ref_pct": None},
+    "timbre": "trầm ấm, sát micro",
+    "loudness_lufs": -16.0, "lra": 3.0, "true_peak": -1.5,
+    "music_below_voice_db": 15,      # music bed 14–16 dB under the voice (ducking as usual)
+    "voice_en": ("Read in Vietnamese with a Northern accent. A warm, deep, close-to-the-microphone male voice of a "
+                 "man who has lived a long life; calm and unhurried, short phrases, gentle pauses, each phrase "
+                 "opening slightly higher and settling down at its end."),
+    "sample_lines": ["Có những điều | ta chỉ hiểu ra | khi đã đi qua năm tháng.",
+                     "Như bát cơm mẹ để phần, | vẫn còn ấm | mỗi lần ta về muộn."],
+}
+
+WORD_RE = re.compile(r"\w", re.UNICODE)
+
+
+# ---------------------------------------------------------------- settings
+
+def _merge(base: dict, over: dict) -> dict:
+    out = copy.deepcopy(base)
+    for k, v in (over or {}).items():
+        out[k] = _merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
+
+
+def settings(style: dict | None = None, tweaks: dict | None = None) -> dict:
+    """config `loiday.style` on top of DEFAULTS, then the owner's quick tweaks from /giongdoc:
+    pitch_shift_hz (added to the voice's pitch), rate_shift_pct (added to both rates), pause_scale (× every pause)."""
+    s = _merge(DEFAULTS, style or {})
+    t = tweaks or {}
+    s["pitch_shift_hz"] = int(t.get("pitch_shift_hz", 0))
+    s["rate_shift_pct"] = int(t.get("rate_shift_pct", 0))
+    s["pause_scale"] = max(0.4, min(2.5, float(t.get("pause_scale", 1.0))))
+    return s
+
+
+def pauses(s: dict) -> dict:
+    k = s.get("pause_scale", 1.0)
+    return {"phrase": float(s["pause_phrase"]) * k, "sentence": float(s["pause_sentence"]) * k,
+            "closing": float(s["pause_before_closing"]) * k}
+
+
+# ---------------------------------------------------------------- text → phrases
+
+def syllables(text: str) -> int:
+    """Vietnamese is written one syllable per word: count the tokens that hold a letter or digit."""
+    return sum(1 for tok in text.split() if WORD_RE.search(tok))
+
+
+def clean(text: str) -> str:
+    """The text as spoken/shown: phrase marks removed, spaces normalised."""
+    return " ".join(text.replace("|", " ").split())
+
+
+def split_phrases(text: str, lo: int = 6, hi: int = 8) -> list[str]:
+    """One sentence → phrases. Writer marks (" | ") win; otherwise cut after , ; : and split long pieces evenly."""
+    if "|" in text:
+        return [p for p in (" ".join(x.split()) for x in text.split("|")) if syllables(p)]
+    toks = text.split()
+    pieces, cur = [], []
+    for t in toks:
+        cur.append(t)
+        if re.search(r"[,;:]$", t):
+            pieces.append(cur)
+            cur = []
+    if cur:
+        pieces.append(cur)
+    out: list[list[str]] = []
+    for p in pieces:
+        n = syllables(" ".join(p))
+        if n > hi + 1:  # long piece → k even parts of about (lo+hi)/2 syllables
+            k = max(2, round(n / ((lo + hi) / 2)))
+            size = math.ceil(len(p) / k)
+            out += [p[i:i + size] for i in range(0, len(p), size)]
+        else:
+            out.append(p)
+    merged: list[list[str]] = []  # a very short bit (≤ 3) joins its neighbour when the result still fits
+    for p in out:
+        if merged and (syllables(" ".join(p)) <= 3 or syllables(" ".join(merged[-1])) <= 3) \
+                and syllables(" ".join(merged[-1] + p)) <= hi + 2:
+            merged[-1] += p
+        else:
+            merged.append(p)
+    return [" ".join(p) for p in merged if p]
+
+
+def plan(lines: list[str], s: dict, voice: dict | None = None) -> list[dict]:
+    """Every phrase with how to read it and the silence after it.
+    → [{"sentence", "index", "text", "syl", "intro", "head", "rate", "pitch", "pause"}]"""
+    voice = voice or {}
+    lo, hi = (list(s.get("phrase_syllables") or [6, 8]) + [6, 8])[:2]
+    edge = s["edge"]
+    ref = edge.get("voice_rate_ref_pct")
+    ref = int(edge["rate_pct"]) if ref is None else int(ref)
+    shift = _int(voice.get("rate"), ref) - ref + int(s.get("rate_shift_pct", 0))
+    base_pitch = _int(voice.get("pitch"), edge["pitch_hz"]) + int(s.get("pitch_shift_hz", 0))
+    p = pauses(s)
+    n_intro = int(s.get("intro_sentences", 2))
+    out = []
+    sentences = [split_phrases(ln, int(lo), int(hi)) for ln in lines]
+    sentences = [ph for ph in sentences if ph]
+    for i, phrases in enumerate(sentences):
+        intro = i < n_intro
+        rate = int(edge["intro_rate_pct"] if intro else edge["rate_pct"]) + shift
+        for j, text in enumerate(phrases):
+            head = j == 0 and len(phrases) > 1
+            if j < len(phrases) - 1:
+                pause = p["phrase"]
+            elif i == len(sentences) - 1:
+                pause = 0.0
+            elif i == len(sentences) - 2 and len(sentences) > 2:
+                pause = p["closing"]
+            else:
+                pause = p["sentence"]
+            out.append({"sentence": i, "index": j, "text": text, "syl": syllables(text), "intro": intro,
+                        "head": head, "rate": max(-50, min(50, rate)),
+                        "pitch": base_pitch + (int(edge["head_pitch_up_hz"]) if head else 0), "pause": round(pause, 3)})
+    return out
+
+
+def _int(v, default) -> int:
+    m = re.search(r"[+-]?\d+", str(v)) if v is not None else None
+    return int(m.group()) if m else int(default)
+
+
+def length_budget(target_sec: float, s: dict, lead_tail: float = 2.7) -> dict:
+    """How much text fits a video of `target_sec` with this template (sentences of ~2.5 phrases, 2 slow ones first,
+    a longer pause before the closing one). `lead_tail` = the cover text before the voice + the breath after it."""
+    lo, hi = (list(s.get("phrase_syllables") or [6, 8]) + [6, 8])[:2]
+    p = pauses(s)
+    per_phrase, n_ph = (lo + hi) / 2, 2.5
+    syl = per_phrase * n_ph
+    gaps = (n_ph - 1) * p["phrase"] + p["sentence"]
+    t_intro = syl / float(s["intro_speed_syl_per_s"]) + gaps
+    t_body = syl / float(s["speed_syl_per_s"]) + gaps
+    n_intro = int(s.get("intro_sentences", 2))
+    avail = max(8.0, float(target_sec) - lead_tail - (p["closing"] - p["sentence"]))
+    n = n_intro + max(1.0, (avail - n_intro * t_intro) / t_body) if avail > n_intro * t_intro else avail / t_intro
+    n = max(3, int(round(n)))
+    total = int(round(n * syl))
+    return {"sentences_min": max(3, n - 1), "sentences_max": n + 1, "syllables_min": int(total * 0.9),
+            "syllables_max": int(total * 1.05), "phrase_syllables": (int(lo), int(hi))}
+
+
+def doc_line(text: str, marked: str | None) -> str | None:
+    """The writer's phrase-marked copy of a line, if it really is the same line (same letters); else None."""
+    from .audio import _norm
+    if not marked or "|" not in marked:
+        return None
+    return " ".join(marked.split()) if _norm(clean(marked)) == _norm(text) else None
+
+
+def reading_lines(script: dict) -> list[str]:
+    """The lines to read, with the writer's phrase marks when there are some."""
+    return [s.get("doc") or s["narration"] for s in script.get("scenes") or [] if s.get("narration", "").strip()]
+
+
+def expected_duration(phrases: list[dict], s: dict) -> float:
+    """What the template asks for: speech at the target paces + every pause."""
+    t = 0.0
+    for ph in phrases:
+        t += ph["syl"] / float(s["intro_speed_syl_per_s"] if ph["intro"] else s["speed_syl_per_s"]) + ph["pause"]
+    return t
+
+
+# ---------------------------------------------------------------- synthesis of one phrase
+
+def _tts_text(text: str) -> str:
+    """Spoken form: a full stop at the end so every phrase settles down (falling tail)."""
+    t = text.strip().rstrip(",;:")
+    return t if re.search(r"[.!?…]$", t) else t + "."
+
+
+def edge_phrase(text: str, voice: str, rate: int, pitch: int, out: Path) -> tuple[Path, list[dict]]:
+    """edge-tts, one phrase (already in spoken form) → (mp3, word boundaries in seconds)."""
+    from . import audio
+    words = audio._tts_words(text, voice, f"{rate:+d}%", out, f"{pitch:+d}Hz")
+    return out, words
+
+
+def _decode(path: Path) -> np.ndarray:
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-ac", "1", "-ar", str(SR), "-f", "f32le", "-"],
+                         capture_output=True, check=True).stdout
+    return np.frombuffer(raw, dtype=np.float32).copy()
+
+
+def _audible(x: np.ndarray, below_peak_db: float = 45.0) -> tuple[float, float]:
+    """(first, last) moment with sound: 5 ms RMS above the peak level − `below_peak_db`."""
+    n = int(0.005 * SR)
+    if x.size < n:
+        return 0.0, x.size / SR
+    rms = np.sqrt(np.convolve(x.astype(np.float64) ** 2, np.ones(n) / n, mode="same"))
+    thr = max(1e-5, float(rms.max()) * 10 ** (-below_peak_db / 20))
+    idx = np.flatnonzero(rms > thr)
+    if not idx.size:
+        return 0.0, x.size / SR
+    return max(0.0, (idx[0] - n / 2) / SR), min(x.size / SR, (idx[-1] + n / 2) / SR)
+
+
+def _stretch(x: np.ndarray, factor: float) -> np.ndarray:
+    """Speed × factor with the pitch kept (ffmpeg atempo)."""
+    if abs(factor - 1.0) < 1e-3 or x.size == 0:
+        return x
+    p = subprocess.run(["ffmpeg", "-v", "error", "-f", "f32le", "-ar", str(SR), "-ac", "1", "-i", "-",
+                        "-af", f"atempo={factor:.5f}", "-f", "f32le", "-"], input=x.tobytes(), capture_output=True,
+                       check=True)
+    return np.frombuffer(p.stdout, dtype=np.float32).copy()
+
+
+def _speech_words(x: np.ndarray, text: str) -> list[dict]:
+    """No word timings (Gemini/ElevenLabs, already trimmed to the speech): spread the words over the phrase,
+    weighted by length so long words get more time."""
+    toks = clean(text).split()
+    d = x.size / SR
+    w = [max(1, len(t)) + 2 for t in toks]
+    out, t = [], 0.0
+    for tok, k in zip(toks, w):
+        dt = d * k / sum(w)
+        out.append({"text": tok, "start": t, "end": t + dt})
+        t += dt
+    return out
+
+
+# ---------------------------------------------------------------- the whole reading
+
+Synth = Callable[[dict, Path], tuple[Path, list[dict]]]
+
+
+def read(lines: list[str], voice: dict, workdir: Path, style: dict | None = None, tweaks: dict | None = None,
+         synth: Synth | None = None, model: str = "gemini-2.5-flash-preview-tts") -> dict:
+    """Read `lines` with the template → meta {"file", "path", "duration", "scenes", "cues", "words", "phrases",
+    "report"} (same shape as audio.narration_track, plus word timings and a report)."""
+    s = settings(style, tweaks)
+    workdir.mkdir(parents=True, exist_ok=True)
+    engine = voice.get("engine") or "edge"
+    phrases = plan(lines, s, voice)
+    if not phrases:
+        raise ValueError("Không có lời đọc")
+    synth = synth or _default_synth(engine, voice, s, model)
+    # 1) read every phrase, keep just the spoken part (+PAD), with its words relative to the kept audio
+    parts = []
+    for k, ph in enumerate(phrases):
+        f, words = synth(ph, workdir / f"kd_{k}.mp3")
+        x = _decode(Path(f))
+        Path(f).unlink(missing_ok=True)
+        on, off = _audible(x)
+        if words:  # keep the spoken words + PAD, and never cut sound the word timings missed (a consonant's decay)
+            a = max(0.0, min(words[0]["start"] - PAD, on - 0.01))
+            b = min(x.size / SR, max(words[-1]["end"] + PAD, off + 0.01))
+        else:  # already trimmed to the speech
+            a, b = 0.0, x.size / SR
+            words = _speech_words(x, ph["text"])
+        seg = x[int(a * SR):int(b * SR)]
+        ws = [{"text": w["text"], "start": w["start"] - a, "end": w["end"] - a} for w in words]
+        parts.append({"x": seg, "words": ws})
+    # 2) pace: intro and body measured separately, stretched (pitch kept) when off by more than the tolerance
+    fit = {}
+    for grp in (True, False):
+        idx = [k for k, ph in enumerate(phrases) if ph["intro"] == grp]
+        if not idx:
+            continue
+        syl = sum(phrases[k]["syl"] for k in idx)
+        speech = sum(parts[k]["words"][-1]["end"] - parts[k]["words"][0]["start"] for k in idx)
+        measured = syl / max(0.05, speech)
+        target = float(s["intro_speed_syl_per_s"] if grp else s["speed_syl_per_s"])
+        f = target / measured
+        f = max(0.75, min(1.35, f)) if s.get("speed_fit", True) and abs(f - 1) > float(s["speed_fit_tolerance"]) \
+            else 1.0
+        fit["intro" if grp else "body"] = {"measured": round(measured, 2), "target": target, "tempo": round(f, 4)}
+        for k in idx:
+            if f != 1.0:
+                p = parts[k]
+                y = _stretch(p["x"], f)
+                r = (y.size / SR) / (p["x"].size / SR) if p["x"].size else 1.0
+                p["x"] = y
+                p["words"] = [{**w, "start": w["start"] * r, "end": w["end"] * r} for w in p["words"]]
+    for p in parts:  # silence actually heard before/after each phrase (stretching smears the edges a little)
+        on, off = _audible(p["x"])
+        p["head"], p["tail"] = on, max(0.0, p["x"].size / SR - off)
+    # 3) join with exact silences: from the last word of one phrase to the first word of the next = its pause
+    fade = int(FADE * SR)
+    chunks, words_out, cues, t = [], [], [], 0.0
+    sent_span: dict[int, list[float]] = {}
+    for k, (ph, p) in enumerate(zip(phrases, parts)):
+        x = p["x"].copy()
+        if x.size > 2 * fade:
+            ramp = np.linspace(0.0, 1.0, fade, dtype=np.float32)
+            x[:fade] *= ramp
+            x[-fade:] *= ramp[::-1]
+        if k:
+            gap = phrases[k - 1]["pause"] - parts[k - 1]["tail"] - p["head"]
+            if gap > 0:
+                n = int(round(gap * SR))
+                chunks.append(np.zeros(n, dtype=np.float32))
+                t += n / SR
+            elif gap < 0:  # pause shorter than the kept breaths: overlap is not allowed, trim the breath instead
+                cut = min(int(round(-gap * SR)), int(p["head"] * SR))
+                x = x[cut:]
+                p["words"] = [{**w, "start": w["start"] - cut / SR, "end": w["end"] - cut / SR} for w in p["words"]]
+        ws = [{"text": w["text"], "start": round(t + w["start"], 3), "end": round(t + w["end"], 3)} for w in p["words"]]
+        words_out += [{**w, "sentence": ph["sentence"], "phrase": k} for w in ws]
+        cues += _phrase_cues(ph["text"], ws)
+        span = sent_span.setdefault(ph["sentence"], [ws[0]["start"], ws[-1]["end"]])
+        span[1] = ws[-1]["end"]
+        chunks.append(x)
+        t += x.size / SR
+    y = np.concatenate(chunks) if chunks else np.zeros(1, dtype=np.float32)
+    # 4) pitch towards the template's median (default male edge voice only), then the polish chain
+    raw = workdir / "kd_raw.wav"
+    _write_wav(raw, y)
+    shift = pitch_correction(raw, words_out, s, voice) if engine == "edge" else 0.0
+    out = workdir / "narration.mp3"
+    loud = polish(raw, out, s, shift)
+    raw.unlink(missing_ok=True)
+    dur = _duration(out)
+    scenes = [{"start": a, "end": b} for _, (a, b) in sorted(sent_span.items())]
+    report = {"expected_sec": round(expected_duration(phrases, s), 2), "speech_fit": fit,
+              "pitch_shift_semitones": round(shift, 2), "loudness": loud, "phrases": len(phrases)}
+    meta = {"file": out.name, "duration": dur, "engine": engine, "voice": voice.get("voice") or voice.get("name"),
+            "style": "khuon_doc", "scenes": scenes, "cues": cues, "words": words_out,
+            "phrases": [{k: ph[k] for k in ("sentence", "text", "rate", "pitch", "pause", "intro")} for ph in phrases],
+            "report": report}
+    (workdir / "narration.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    log.info("Khuôn đọc: %d vế, %.1fs (dự kiến %.1fs), tốc độ %s, chỉnh cao độ %.2f cung, %s LUFS", len(phrases), dur,
+             report["expected_sec"], fit, shift, loud.get("output_i"))
+    return {**meta, "path": str(out)}
+
+
+def _phrase_cues(text: str, ws: list[dict]) -> list[dict]:
+    """One subtitle line per phrase (the phrase is already 6–8 syllables); the script's own words and punctuation
+    when they line up with the spoken words, karaoke word timings attached."""
+    toks = clean(text).split()
+    if len(toks) != len(ws):
+        toks = [w["text"] for w in ws]
+    groups = [list(range(len(ws)))]
+    if len(ws) > MAX_CUE_WORDS:
+        k = math.ceil(len(ws) / MAX_CUE_WORDS)
+        size = math.ceil(len(ws) / k)
+        groups = [list(range(i, min(len(ws), i + size))) for i in range(0, len(ws), size)]
+    return [{"start": ws[g[0]]["start"], "end": ws[g[-1]]["end"], "text": " ".join(toks[i] for i in g),
+             "words": [{"text": toks[i], "start": ws[i]["start"], "end": ws[i]["end"]} for i in g]} for g in groups]
+
+
+def _write_wav(path: Path, x: np.ndarray, sr: int = SR) -> None:
+    pcm = (np.clip(x, -1.0, 1.0) * 32767).astype("<i2")
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes(pcm.tobytes())
+
+
+# ---------------------------------------------------------------- engines
+
+def _default_synth(engine: str, voice: dict, s: dict, model: str) -> Synth:
+    if engine == "gemini":
+        from . import wisdom
+
+        def gem(ph: dict, out: Path):
+            v = {**voice, "style": gemini_style(voice, s, ph)}
+            f = out.with_suffix(".wav")
+            wisdom.gemini_tts(_tts_text(ph["text"]), v, f, model)
+            return f, []
+        return gem
+    if engine == "elevenlabs":
+        def el(ph: dict, out: Path):
+            f = out.with_suffix(".wav")
+            elevenlabs_tts(_tts_text(ph["text"]), voice, s, f)
+            return f, []
+        return el
+
+    def edge(ph: dict, out: Path):
+        return edge_phrase(_tts_text(ph["text"]), voice.get("voice") or s["edge"]["voice"], ph["rate"], ph["pitch"],
+                           out)
+    return edge
+
+
+def gemini_style(voice: dict, s: dict, ph: dict) -> str:
+    """The described voice (owner's own description, else the template's voice_en) + how to say this phrase."""
+    base = (voice.get("style") or s.get("voice_en") or "").strip().rstrip(".:")
+    pace = "slow and unhurried, leading the listener in" if ph["intro"] else "calm, steady pace"
+    shape = ("open this phrase slightly higher, then settle down at its end" if ph["head"]
+             else "keep it lower and let it fall gently at the end")
+    return f"{base}. Read only this short phrase, {pace}; {shape}"
+
+
+ELEVEN_API = "https://api.elevenlabs.io"
+
+
+def elevenlabs_voice_id(voice: dict, s: dict) -> str:
+    """The voice to speak with: an explicit voice_id, else one designed from the description (voice_en) once and
+    remembered in data/elevenlabs_voices.json."""
+    import os
+
+    import httpx
+    if voice.get("voice_id"):
+        return str(voice["voice_id"])
+    desc = (voice.get("style") or s.get("voice_en") or "").strip()
+    cache = Path(os.getenv("KHUONDOC_CACHE") or "data") / "elevenlabs_voices.json"
+    known = json.loads(cache.read_text(encoding="utf-8")) if cache.is_file() else {}
+    if desc in known:
+        return known[desc]
+    hdr = {"xi-api-key": os.environ["ELEVENLABS_API_KEY"]}
+    r = httpx.post(f"{ELEVEN_API}/v1/text-to-voice/design", headers=hdr, timeout=120,
+                   json={"voice_description": desc[:1000], "auto_generate_text": True})
+    r.raise_for_status()
+    gen = (r.json().get("previews") or [{}])[0].get("generated_voice_id")
+    if not gen:
+        raise RuntimeError("ElevenLabs không tạo được giọng từ mô tả")
+    r = httpx.post(f"{ELEVEN_API}/v1/text-to-voice", headers=hdr, timeout=120,
+                   json={"voice_name": "Loi ran day", "voice_description": desc[:1000], "generated_voice_id": gen})
+    r.raise_for_status()
+    vid = r.json()["voice_id"]
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    cache.write_text(json.dumps({**known, desc: vid}, ensure_ascii=False), encoding="utf-8")
+    return vid
+
+
+def elevenlabs_tts(text: str, voice: dict, s: dict, out: Path) -> float:
+    """One phrase with ElevenLabs → WAV trimmed to the speech; returns its duration."""
+    import os
+
+    import httpx
+    vid = elevenlabs_voice_id(voice, s)
+    r = httpx.post(f"{ELEVEN_API}/v1/text-to-speech/{vid}", params={"output_format": "pcm_24000"}, timeout=120,
+                   headers={"xi-api-key": os.environ["ELEVENLABS_API_KEY"]},
+                   json={"text": text, "model_id": voice.get("model") or "eleven_multilingual_v2",
+                         "language_code": "vi"})
+    r.raise_for_status()
+    raw = out.with_suffix(".pcm")
+    raw.write_bytes(r.content)
+    _run(["ffmpeg", "-y", "-v", "error", "-f", "s16le", "-ar", "24000", "-ac", "1", "-i", str(raw),
+          "-af", "silenceremove=start_periods=1:start_threshold=-50dB,areverse,"
+                 "silenceremove=start_periods=1:start_threshold=-50dB,areverse", str(out)])
+    raw.unlink(missing_ok=True)
+    return _duration(out)
+
+
+# ---------------------------------------------------------------- pitch + polish
+
+def pitch_correction(path: Path, words: list[dict], s: dict, voice: dict) -> float:
+    """Semitones to move the median pitch to `pitch_hz_median` (default male edge voice only; ±2, small drifts
+    ignored). 0 = leave it."""
+    if not s.get("pitch_fit", True) or (voice.get("voice") or s["edge"]["voice"]) != s["edge"]["voice"] or not words:
+        return 0.0
+    from . import voicematch
+    m = voicematch.measure(path, words[0]["start"], words[-1]["end"])
+    if not m or not m.get("f0"):
+        return 0.0
+    st = 12 * math.log2(float(s["pitch_hz_median"]) / float(m["f0"]))
+    return 0.0 if abs(st) < 0.75 else max(-2.0, min(2.0, st))
+
+
+def eq_chain(s: dict, semitones: float = 0.0) -> str:
+    pitch = f"rubberband=pitch={2 ** (semitones / 12):.5f}:formant=preserved," if semitones else ""
+    return (f"{pitch}highpass=f=70,lowshelf=f=150:g=3,equalizer=f=3900:t=h:width=2000:g=-2,lowpass=f=9000,"
+            "acompressor=threshold=0.1:ratio=3:attack=15:release=250:makeup=1.5:knee=4")
+
+
+def polish(src: Path, out: Path, s: dict, semitones: float = 0.0) -> dict:
+    """EQ + light compression, then loudness to `loudness_lufs` (two passes: measure, then apply)."""
+    i, lra, tp = float(s["loudness_lufs"]), float(s["lra"]), float(s["true_peak"])
+    pre = eq_chain(s, semitones)
+    p = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(src), "-af",
+                        f"{pre},loudnorm=I={i}:LRA={lra}:TP={tp}:print_format=json", "-f", "null", "-"],
+                       capture_output=True, text=True)
+    m = re.search(r"\{[^{}]*\"input_i\"[^{}]*\}", p.stderr)
+    ln = f"loudnorm=I={i}:LRA={lra}:TP={tp}"
+    if m:
+        j = json.loads(m.group())
+        if all(_finite(j.get(k)) for k in ("input_i", "input_lra", "input_tp", "input_thresh", "target_offset")):
+            ln += (f":measured_I={j['input_i']}:measured_LRA={j['input_lra']}:measured_TP={j['input_tp']}"
+                   f":measured_thresh={j['input_thresh']}:offset={j['target_offset']}")
+    p = subprocess.run(["ffmpeg", "-hide_banner", "-y", "-i", str(src), "-af",
+                        f"{pre},{ln}:print_format=json,aresample={OUT_SR}", "-ac", "1", "-c:a", "libmp3lame",
+                        "-b:a", "192k", str(out)], capture_output=True, text=True)
+    if p.returncode:
+        raise RuntimeError(f"ffmpeg polish lỗi: {p.stderr[-400:]}")
+    m = re.search(r"\{[^{}]*\"output_i\"[^{}]*\}", p.stderr)
+    j = json.loads(m.group()) if m else {}
+    return {k: _num(j.get(k)) for k in ("input_i", "output_i", "output_lra", "output_tp", "normalization_type")}
+
+
+def _finite(v) -> bool:
+    try:
+        return math.isfinite(float(v))
+    except (TypeError, ValueError):
+        return False
+
+
+def _num(v):
+    try:
+        return round(float(v), 2)
+    except (TypeError, ValueError):
+        return v
+
+
+def lufs(path: Path) -> float:
+    """Integrated loudness (EBU R128) of a file."""
+    p = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-af", "ebur128", "-f", "null", "-"],
+                       capture_output=True, text=True)
+    m = re.findall(r"I:\s+(-?[\d.]+) LUFS", p.stderr)
+    return float(m[-1]) if m else float("nan")

@@ -16,7 +16,7 @@ from typing import Literal
 import httpx
 from pydantic import BaseModel, Field
 
-from . import audio, fonts
+from . import audio, fonts, khuondoc
 from .content import _parse
 from .video import FPS, H, W, _duration, _run, _srt_time, final_mix, make_outro
 
@@ -160,9 +160,15 @@ def narrations(script: dict) -> list[str]:
     return [s["narration"] for s in script.get("scenes") or [] if s.get("narration", "").strip()]
 
 
-def voice_track(script: dict, voice: dict, workdir: Path, model: str = "gemini-2.5-flash-preview-tts") -> dict:
-    """The reading voice → meta with "path". engine "gemini": a described voice (Gemini TTS, one call per line so
-    every subtitle is timed to its own sentence); otherwise edge-tts with word timings."""
+def voice_track(script: dict, voice: dict, workdir: Path, model: str = "gemini-2.5-flash-preview-tts",
+                style: dict | None = None, tweaks: dict | None = None) -> dict:
+    """The reading voice → meta with "path".
+    With a reading template (`style` = config loiday.style, enabled by default): every phrase read on its own and
+    joined with the template's pauses, then polished (khuondoc.read) — for edge-tts, Gemini TTS and ElevenLabs.
+    Without: engine "gemini" = a described voice (one call per line, so every subtitle is timed to its own
+    sentence); otherwise edge-tts in one pass with word timings."""
+    if style is not None and khuondoc.settings(style).get("enabled", True):
+        return khuondoc.read(khuondoc.reading_lines(script), voice, workdir, style, tweaks, model=model)
     if voice.get("engine") == "gemini":
         return gemini_voice_track(narrations(script), voice, workdir, model)
     meta = audio.narration_track(narrations(script), voice.get("voice", "vi-VN-NamMinhNeural"),

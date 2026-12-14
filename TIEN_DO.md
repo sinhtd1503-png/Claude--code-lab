@@ -126,7 +126,17 @@ Xây agent tự động cho kênh TikTok ngách **tuổi thơ, kỷ niệm gia �
 - **`/kehoach` hỏi chọn nhân vật bằng ảnh trước:** chưa có ảnh nhân vật → bot hướng dẫn gửi ảnh (chú thích tên – vai) hoặc bấm "✨ Để AI tự tạo nhân vật"; đã có ảnh → lập kế hoạch với đúng các nhân vật đó
 - Đã kiểm thử trong Docker (căn thời gian, phụ đề, bản nghe thử, đổi nhạc/giọng, dùng lại giọng đã duyệt khi ghép) và thử edge-tts thật với giọng tiếng Việt
 
-### 📌 Tóm tắt thay đổi hôm nay (03/12/2026) — Viết chủ đề khác hoàn toàn mới; tự nhập kịch bản xong tự chạy tiếp
+### 📌 Tóm tắt thay đổi hôm nay (14/12/2026) — Khuôn đọc mới cho chủ đề 3 · Lời răn dạy
+- **Yêu cầu của chủ kênh:** áp một "khuôn đọc" mới cho giọng đọc Lời răn dạy: nhịp, ngắt, ngữ điệu, màu âm (không nhái giọng ai).
+- **Đã làm (nhánh `feat/khuon-doc-loiday`):**
+  - **Khuôn đọc** lưu ở `config.yaml` → `topics.loiday.style`: tốc độ 4.2 âm tiết/giây (2 câu đầu 3.2), vế 6–8 âm tiết, lặng 0.25s giữa vế / 0.4s giữa câu / 1.0s trước câu kết, -16 LUFS, nhạc nền thấp hơn giọng 15 dB.
+  - **Viết kịch bản:** câu 2–3 vế ngăn bằng dấu phẩy, mỗi vế 6–8 âm tiết, 2 câu mở chậm rãi, câu kết ngắn và khẳng định; vế đánh dấu bằng ` | ` (hiện trong tin kịch bản; khi tự nhập lời đọc có thể tự đánh dấu, không đánh thì bot tự chia).
+  - **Giọng đọc:** đọc **từng vế** riêng (vế đầu câu cao hơn 8Hz rồi hạ giọng), ghép lại với khoảng lặng chính xác, canh tốc độ về đúng khuôn (giữ cao độ), hậu kỳ EQ + nén nhẹ + chuẩn âm lượng; phụ đề và mốc từng chữ đi theo timeline mới. Áp dụng cho edge-tts, Gemini TTS và **ElevenLabs** (mới, cần `ELEVENLABS_API_KEY`, có duyệt ngân sách).
+  - **`/giongdoc`:** xem khuôn, nút **🔊 Nghe thử khuôn đọc** (2 câu mẫu), chỉnh nhanh cao độ, tốc độ, độ dài ngắt; gõ nhanh `/giongdoc pitch -12 rate -18 ngat 1.2`, `/giongdoc macdinh`.
+- **Kiểm thử:** thêm `tests/test_khuondoc.py` (52 kiểm tra, edge-tts giả lập): kịch bản 6 câu khớp thời lượng ±10%, khoảng lặng ±0.05s, -16 ±1 LUFS, phụ đề lệch ≤ 0.1s.
+- **Cần chủ kênh kiểm tra:** gõ `/giongdoc` → **🔊 Nghe thử** với giọng thật trên VPS; chưa thử ElevenLabs với khoá thật.
+
+### 📌 Tóm tắt thay đổi 03/12/2026 — Viết chủ đề khác hoàn toàn mới; tự nhập kịch bản xong tự chạy tiếp
 - **Yêu cầu / lỗi chủ kênh báo:**
   - Bấm viết lại kịch bản thì nội dung vẫn loanh quanh chủ đề cũ; cần chủ đề hoàn toàn mới.
   - Tự nhập kịch bản xong thì bị treo ở bước duyệt nhạc nền.
