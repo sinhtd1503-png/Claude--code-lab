@@ -135,6 +135,10 @@ Xây agent tự động cho kênh TikTok ngách **tuổi thơ, kỷ niệm gia �
   - **`/giongdoc`:** xem khuôn, nút **🔊 Nghe thử khuôn đọc** (2 câu mẫu), chỉnh nhanh cao độ, tốc độ, độ dài ngắt; gõ nhanh `/giongdoc pitch -12 rate -18 ngat 1.2`, `/giongdoc macdinh`.
 - **Kiểm thử:** thêm `tests/test_khuondoc.py` (52 kiểm tra, edge-tts giả lập): kịch bản 6 câu khớp thời lượng ±10%, khoảng lặng ±0.05s, -16 ±1 LUFS, phụ đề lệch ≤ 0.1s.
 - **Cần chủ kênh kiểm tra:** gõ `/giongdoc` → **🔊 Nghe thử** với giọng thật trên VPS; chưa thử ElevenLabs với khoá thật.
+- **Sửa lỗi: sửa lời đọc xong bot đứng yên** ("Đã lưu lời đọc bạn sửa… Bot sẽ đọc lời mới ở bước giọng đọc"):
+  - Nguyên nhân: khi video đang ở bước **ảnh nền** hoặc **chữ & phụ đề**, bot chỉ lưu lời mới rồi dừng — không bật tự chạy, không gửi lại bước đang dở.
+  - Đã sửa: sửa lời ở bước nào bot cũng **tự chạy tiếp** tới video (trừ khi bạn chọn 🖐 duyệt từng bước — khi đó bot gửi lại đúng bước đang dở để bấm tiếp). Chưa có ảnh nền thì bot báo đang chờ ảnh; có ảnh là tự chạy tiếp.
+  - Kiểm thử: thêm `tests/test_sua_loi_doc.py` (14 kiểm tra; với mã cũ test tái hiện đúng lỗi).
 
 ### 📌 Tóm tắt thay đổi 03/12/2026 — Viết chủ đề khác hoàn toàn mới; tự nhập kịch bản xong tự chạy tiếp
 - **Yêu cầu / lỗi chủ kênh báo:**

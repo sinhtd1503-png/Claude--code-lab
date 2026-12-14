@@ -813,24 +813,37 @@ def apply_wisdom_edit(cid: int, text: str) -> dict:
                         for ln in lines]
         sc["hook"] = sc["scenes"][0]["narration"]
         sc["edited_by_owner"] = True
-        if item["status"] == "script_review":
-            sc["auto"] = not sc.get("auto_off")
+        # the owner wrote it: the following steps run by themselves (unless they chose "🖐 duyệt từng bước"),
+        # whatever step the video was at
+        sc["auto"] = not sc.get("auto_off")
         DB_.update_content(cid, script=sc)
         status = item["status"]
     syl, secs = reading_estimate(sc)
     target = int(item["idea"].get("target_sec") or wcfg().get("target_sec", 60))
     note = (f"✅ Đã lưu lời đọc bạn sửa: {len(lines)} câu, {syl} âm tiết ≈ {secs:.0f} giây đọc "
             f"(thời lượng chọn: {target} giây).")
+    how = (" ⏩ Bot tự chạy tiếp và tự duyệt các bước sau (tới video); đăng TikTok vẫn chờ bạn bấm." if is_auto(cid)
+           else " Bạn duyệt từng bước như thường.")
     if status == "voice_review":
-        return reply(msg(note + " ⏳ Đang đọc lại…"), next_step={"action": "wvoice", "id": cid})
+        return reply(msg(note + how + " ⏳ Đang đọc lại…"), next_step={"action": "wvoice", "id": cid})
     if status == "music_review":
-        return reply(msg(note + " ⏳ Đang đọc lại và ghép nhạc…"), next_step={"action": "wmusicstep", "id": cid})
-    if status == "script_review":  # the owner wrote it: approve it and run the next steps
+        return reply(msg(note + how + " ⏳ Đang đọc lại và ghép nhạc…"), next_step={"action": "wmusicstep", "id": cid})
+    if status == "script_review":  # approve it and run the next steps
         nxt = approve_script(cid, None)
-        how = (" ⏩ Bot tự chạy tiếp và tự duyệt các bước sau (ảnh → chữ → giọng → nhạc → video); đăng TikTok vẫn chờ "
-               "bạn bấm." if is_auto(cid) else " Bạn duyệt từng bước như thường.")
         return reply(msg(note + how), nxt["messages"], next_step=nxt.get("next"))
-    return reply(msg(note + " Bot sẽ đọc lời mới ở bước giọng đọc."))
+    # image / font step: the new text is read at the voice step; show the step the video is at again (its old
+    # message may be far up the chat) and, when running by itself, approve it and go on
+    head = reply(msg(note + how + " Lời mới sẽ được đọc ở bước giọng đọc."))
+    if status == "font_review":
+        return auto_chain(cid, reply(head["messages"], wisdom_font_msg(cid)), approve_fonts)
+    with LOCK:
+        has_image = bool(((DB_.get_content(cid)["script"].get("wisdom") or {}).get("image")))
+    if has_image:
+        return auto_chain(cid, reply(head["messages"], image_review_msg(cid)), _auto_image_fonts)
+    # no background yet: it is being made (it continues by itself when ready) or the bot asked for a photo
+    return reply(head["messages"], manual_image_msg(
+        cid, "🖼 Video đang chờ <b>ảnh nền</b>: nếu bot đang tạo ảnh, xong sẽ tự chạy tiếp; nếu bot đã xin ảnh, trả lời "
+             "tin dưới bằng một ảnh (hoặc bấm 🔄 / 🖼)."))
 
 
 def script_messages(cid: int) -> list[dict]:
