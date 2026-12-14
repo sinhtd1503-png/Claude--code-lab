@@ -32,7 +32,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 
 import hashlib
 
-from . import audio, content, dialogue, fonts, gdrive, khuondoc, scraper, series, video, wisdom
+from . import audio, content, dialogue, fonts, gdrive, khuondoc, scraper, series, video, voiceclone, wisdom
 from .ai_video import AIAuthError, AIBudgetExceeded, AIPolicyError, AIQuotaError, AIVideoSource
 from .budget import LABELS, Budget, BudgetNeeded
 from .cast import Cast, bible_characters, deaccent, norm_pitch, norm_rate, norm_voice, parse_edit, parse_voice
@@ -198,6 +198,7 @@ HELP = ("🤖 <b>Trợ lý kênh TikTok</b>\n\n"
         "/nhanvat – 6 nhân vật cố định (ảnh mẫu, ngoại hình, cách nói)\n"
         "/giong – nghe/chọn giọng từng nhân vật; /giong Ông pitch -10 rate -5 – nhập cao độ/tốc độ\n"
         "/giongdoc – khuôn đọc Lời răn dạy: nghe thử, chỉnh nhanh cao độ, tốc độ, độ dài ngắt\n"
+        "/giongmau – gửi file giọng mẫu: video Lời răn dạy đọc bằng đúng giọng đó (người nói phải đồng ý)\n"
         "/themnv Tên - vai – thêm nhân vật mới (vd /themnv Cô Lan - cô giáo)\n"
         "📷 Gửi ảnh + chú thích tên nhân vật (vd 'Ông', 'Bé Na') – ảnh mẫu (gửi 1 lần, dùng mãi)\n"
         "/nhac – thư viện nhạc nền (gửi file mp3 để thêm)\n"
@@ -1739,7 +1740,10 @@ def cycle_sub(cid: int, mid: int | None) -> dict:
 
 def _wvoice(p: dict) -> dict:
     """A voice spec in canonical form: edge-tts {voice, pitch, rate}, Gemini {engine, name, style} or
-    ElevenLabs {engine, voice_id, style} (style = the voice description; empty = the template's voice_en)."""
+    ElevenLabs {engine, voice_id, style} (style = the voice description; empty = the template's voice_en) or
+    a sample voice {engine: clone, id} (giọng mẫu, see /giongmau)."""
+    if (p or {}).get("engine") == "clone":
+        return {"engine": "clone", "id": str(p.get("id") or "")}
     if (p or {}).get("engine") == "elevenlabs":
         out = {"engine": "elevenlabs", "style": " ".join(str(p.get("style") or "").split())}
         vid = str(p.get("voice_id") or os.getenv("ELEVENLABS_VOICE_ID") or "").strip()
@@ -1761,6 +1765,8 @@ def elevenlabs_ok() -> bool:
 
 def engine_ok(v: dict) -> bool:
     e = (v or {}).get("engine")
+    if e == "clone":
+        return bool(sample_ready(str(v.get("id") or ""))) and voiceclone.available()
     return e not in ("gemini", "elevenlabs") or (gemini_ok() if e == "gemini" else elevenlabs_ok())
 
 
@@ -1768,7 +1774,7 @@ def wisdom_voice_default() -> dict:
     with LOCK:
         kv = DB_.kv_get(WVOICE_KEY) or {}
     base = wcfg().get("voice") or {"voice": "vi-VN-NamMinhNeural", "pitch": "-10Hz", "rate": "-12%"}
-    if kv.get("engine") in ("gemini", "elevenlabs") and engine_ok(kv):
+    if kv.get("engine") in ("gemini", "elevenlabs", "clone") and engine_ok(kv):
         return _wvoice(kv)
     return _wvoice({**base, **{k: kv[k] for k in ("voice", "pitch", "rate") if kv.get(k)}})
 
@@ -1779,6 +1785,10 @@ def wvoice_presets() -> list[tuple[str, dict]]:
         if not engine_ok(p):
             continue
         out.append((p.get("label") or "", _wvoice(p)))
+    for vid, it in samples().items():  # giọng mẫu the owner uploaded (consent given, analysed)
+        v = {"engine": "clone", "id": vid}
+        if it.get("status") == "ready" and engine_ok(v):
+            out.append((f"🧬 Giọng mẫu: {it.get('name') or vid}", v))
     return out or [("", wisdom_voice_default())]
 
 
@@ -1789,6 +1799,8 @@ def voice_label(v: dict) -> str:
         return hit
     if v.get("engine") == "gemini":
         return f"AI Gemini – giọng {v['name']} ({wisdom.GEMINI_VOICES.get(v['name'], '')})"
+    if v.get("engine") == "clone":
+        return f"🧬 Giọng mẫu: {(samples().get(v['id']) or {}).get('name') or v['id']}"
     if v.get("engine") == "elevenlabs":
         return "AI ElevenLabs – " + (v.get("style")[:80] if v.get("style") else "giọng theo mô tả của khuôn đọc")
     return f"{VOICE_LABELS.get(v['voice'], v['voice'])}, cao độ {v['pitch']}, tốc độ {v['rate']}"
@@ -1796,6 +1808,9 @@ def voice_label(v: dict) -> str:
 
 def _wisdom_meta(cid: int, sc: dict, voice: dict) -> tuple[dict, str]:
     """The reading voice of a topic-3 video (cached by text + voice). Gemini voices are budget-gated."""
+    if voice.get("engine") == "clone" and not engine_ok(voice):  # sample deleted / model missing: default voice
+        log.warning("Giọng mẫu %s không dùng được — đọc bằng giọng mặc định", voice.get("id"))
+        voice = _wvoice(wcfg().get("voice") or {})
     d = DATA / "audio" / str(cid) / "wisdom"
     d.mkdir(parents=True, exist_ok=True)
     a = sc.get("audio") or {}
@@ -1820,7 +1835,7 @@ def _wisdom_meta(cid: int, sc: dict, voice: dict) -> tuple[dict, str]:
         with LOCK:
             BUDGET.record(svc, usd, f"#{cid} giọng đọc")
         return meta, h
-    return wisdom.voice_track(sc, voice, d, model, style=style, tweaks=tweaks), h
+    return wisdom.voice_track(sc, resolve_voice(voice), d, model, style=style, tweaks=tweaks), h
 
 
 def prepare_wisdom_audio(cid: int, voice: dict | None = None, music: str | None = None, mix: bool = False) -> dict:
@@ -1863,7 +1878,9 @@ def voice_review_msg(cid: int, note: str = "") -> dict:
              "muốn có, vd <i>giọng ông cụ khàn, chậm rãi, như kể chuyện cho cháu</i>, <i>giọng nữ trẻ, trong, nhẹ "
              "nhàng</i>"
            + (" — hệ thống tạo giọng AI mới theo mô tả và gửi nghe thử." if gemini_ok() else
-              " (chưa có GEMINI_API_KEY: chỉ chỉnh được giọng nam/nữ, độ trầm và tốc độ)."))
+              " (chưa có GEMINI_API_KEY: chỉ chỉnh được giọng nam/nữ, độ trầm và tốc độ).")
+           + "\n🧬 Hoặc <b>Trả lời</b> tin này bằng <b>file ghi âm / tin nhắn thoại</b> giọng mẫu (người nói đã đồng ý): "
+             "video đọc bằng đúng giọng đó (/giongmau).")
     rows = [[("✅ Duyệt giọng đọc", f"na:{cid}")],
             [("🎙 Giọng khác", f"nv:{cid}"), ("✍️ Tự nhập giọng", f"vd:{cid}")],
             [("✍️ Tự nhập lời đọc", f"we:{cid}")]]
@@ -1894,7 +1911,7 @@ def wisdom_voice_step(cid: int, preset=None, music=None, text=None) -> dict:
         ps = [v for _, v in wvoice_presets()]
         voice = ps[(ps.index(cur) + 1) % len(ps)] if cur in ps else ps[0]
     if text:
-        got = parse_voice(text, cur) if cur.get("engine") != "gemini" and not gemini_ok() else None
+        got = parse_voice(text, cur) if not cur.get("engine") and not gemini_ok() else None
         est = float(((S.raw.get("budget") or {}).get("services", {}).get("claude", {})).get("est_fix_usd", 0.03))
         if got:
             voice, notes = got
@@ -2054,7 +2071,7 @@ def khuon_sample() -> dict:
             BUDGET.ensure(svc, usd, "Nghe thử khuôn đọc (2 câu mẫu).", resume={"action": "kdsample"})
     root = DATA / "audio" / "khuondoc"
     d = root / f"sample_{now_ts()}_{secrets.token_hex(2)}"
-    meta = khuondoc.read(lines, voice, d, st, wtweaks(),
+    meta = khuondoc.read(lines, resolve_voice(voice), d, st, wtweaks(),
                          model=wcfg().get("tts_model") or "gemini-2.5-flash-preview-tts")
     if svc:
         with LOCK:
@@ -2067,10 +2084,213 @@ def khuon_sample() -> dict:
     r = meta.get("report") or {}
     fit = r.get("speech_fit") or {}
     cap = (f"🔊 <b>Nghe thử khuôn đọc</b> [KHUONDOC] · {meta['duration']:.1f}s\n🗣 {esc(voice_label(voice))}\n"
+           + ("🧬 Giữ nguyên giọng mẫu: nhịp và khoảng ngắt của người nói, không chỉnh EQ.\n"
+              if voice.get("engine") == "clone" else "")
            + "".join(f"⏩ {'2 câu đầu' if k == 'intro' else 'phần sau'}: {x['measured']} → {x['target']} âm tiết/giây\n"
                      for k, x in fit.items())
            + (f"🔈 {r['loudness'].get('output_i')} LUFS" if (r.get("loudness") or {}).get("output_i") is not None else ""))
     return reply(media("audio", Path(meta["path"]), cap, _kd_buttons()))
+
+
+# ---------------------------------------------------------------- topic 3: giọng mẫu (voice copied from a sample)
+
+SAMPLES_KEY = "voice_samples"   # {"next": n, "items": {id: {name, status, file, created, consent, stats, cid}}}
+CONSENT_TEXT = ("Người nói trong file mẫu là tôi, hoặc đã đồng ý cho kênh dùng giọng của họ để đọc video; tôi không "
+                "dùng giọng này để mạo danh hay lừa dối.")
+
+
+def samples() -> dict:
+    with LOCK:
+        return dict((DB_.kv_get(SAMPLES_KEY) or {}).get("items") or {})
+
+
+def sample_ready(vid: str) -> dict | None:
+    it = samples().get(vid)
+    return it if it and it.get("status") == "ready" and it.get("consent") else None
+
+
+def _sample_save(vid: str, item: dict | None) -> None:
+    with LOCK:
+        kv = DB_.kv_get(SAMPLES_KEY) or {}
+        items = kv.setdefault("items", {})
+        if item is None:
+            items.pop(vid, None)
+        else:
+            items[vid] = item
+        DB_.kv_set(SAMPLES_KEY, kv)
+
+
+def sample_dir(vid: str) -> Path:
+    return DATA / "voices" / vid
+
+
+def resolve_voice(v: dict) -> dict:
+    """What the reader needs for a sample voice: its reference clip and the speaker's own pauses."""
+    if (v or {}).get("engine") != "clone":
+        return v
+    it = sample_ready(str(v.get("id") or "")) or {}
+    st = it.get("stats") or {}
+    return {**v, "ref": str(sample_dir(v["id"]) / (st.get("ref") or "ref.wav")), "pauses": st.get("pauses") or {}}
+
+
+def is_voice_sample(body: dict) -> bool:
+    """A voice note, a reply to the giọng mẫu prompt or to the voice step, or a file captioned "giọng mẫu"."""
+    ref, cap = str(body.get("reply_to_text") or ""), deaccent(str(body.get("caption") or "").lower())
+    return (body.get("kind") == "voice" or bool(re.search(r"\[(?:GIONGMAU|GIONGDOC:\d+)\]", ref))
+            or bool(re.search(r"giong\s*mau", cap)))
+
+
+def receive_voice_sample(body: dict) -> dict:
+    size = int(body.get("file_size") or 0)
+    if size > 20 * 1024 * 1024:
+        return reply(msg("⚠️ File giọng mẫu lớn hơn 20 MB, bot không tải được. Hãy gửi đoạn ngắn hơn (10–60 giây là đủ)."))
+    with LOCK:
+        kv = DB_.kv_get(SAMPLES_KEY) or {}
+        n = int(kv.get("next") or 1)
+        kv["next"] = n + 1
+        DB_.kv_set(SAMPLES_KEY, kv)
+    vid = str(n)
+    d = sample_dir(vid)
+    d.mkdir(parents=True, exist_ok=True)
+    name_in = str(body.get("file_name") or "")
+    ext = Path(name_in).suffix.lower() if Path(name_in).suffix.lower() in (".mp3", ".m4a", ".aac", ".ogg", ".oga",
+                                                                             ".opus", ".wav", ".flac") else \
+        {"audio/ogg": ".ogg", "audio/mp4": ".m4a", "audio/x-m4a": ".m4a", "audio/wav": ".wav", "audio/x-wav": ".wav",
+         "audio/mpeg": ".mp3"}.get(str(body.get("mime_type") or ""), ".ogg" if body.get("kind") == "voice" else ".mp3")
+    src = d / f"mau{ext}"
+    _tg_download(str(body["file_id"]), src)
+    try:
+        dur = video._duration(src)
+    except Exception:
+        dur = 0.0
+    if dur <= 0:
+        for f in d.iterdir():
+            f.unlink(missing_ok=True)
+        d.rmdir()
+        return reply(msg("⚠️ Không đọc được file giọng mẫu. Hãy gửi mp3, m4a, wav hoặc tin nhắn thoại."))
+    cap = re.sub(r"(?i)gi[oọ]ng\s*m[aẫ]u[:\s-]*", "", str(body.get("caption") or "")).strip()
+    name = (cap or Path(name_in).stem or f"Giọng mẫu {vid}")[:40]
+    m = re.search(r"\[GIONGDOC:(\d+)\]", str(body.get("reply_to_text") or ""))
+    _sample_save(vid, {"name": name, "status": "pending", "file": src.name, "created": now_ts(), "duration": round(dur, 1),
+                       "cid": int(m.group(1)) if m else None})
+    return reply(msg(f"🧬 <b>Đã nhận giọng mẫu #{vid}</b> · <i>{esc(name)}</i> · {dur:.0f} giây\n\n"
+                     "Hệ thống sẽ <b>sao chép giọng này</b> để đọc video chủ đề 3. Chỉ dùng giọng của chính bạn hoặc của "
+                     "người <b>đã đồng ý</b> cho kênh dùng giọng họ. Bấm xác nhận để tiếp tục (lời xác nhận được lưu "
+                     f"cùng giọng mẫu):\n<i>“{esc(CONSENT_TEXT)}”</i>",
+                     kb([("✅ Tôi xác nhận", f"gk:{vid}")], [("❌ Huỷ, xoá file", f"gn:{vid}")])))
+
+
+def consent_sample(vid: int, mid: int | None) -> dict:
+    it = samples().get(str(vid))
+    if not it or it.get("status") != "pending":
+        return reply(clear_buttons(mid), msg(f"Giọng mẫu #{vid} không còn chờ xác nhận."))
+    it.update(status="analysing", consent={"at": now_ts(), "chat": CHAT, "text": CONSENT_TEXT})
+    _sample_save(str(vid), it)
+    return reply(clear_buttons(mid), msg(f"✅ Đã lưu xác nhận. ⏳ Đang phân tích giọng mẫu #{vid} và đọc thử "
+                                         "(lần đầu bot tải mô hình giọng, có thể mất vài phút)…"),
+                 next_step={"action": "vsample", "id": vid})
+
+
+def delete_sample(vid: int, mid: int | None, cancelled: bool = False) -> dict:
+    key = str(vid)
+    it = samples().get(key)
+    if not it:
+        return reply(clear_buttons(mid))
+    d = sample_dir(key)
+    if d.is_dir():
+        for f in d.iterdir():
+            f.unlink(missing_ok=True)
+        d.rmdir()
+    _sample_save(key, None)
+    voiceclone.unload(key)
+    with LOCK:
+        kv = DB_.kv_get(WVOICE_KEY) or {}
+        if kv.get("engine") == "clone" and str(kv.get("id")) == key:
+            DB_.kv_set(WVOICE_KEY, {})
+    return reply(clear_buttons(mid), msg(("❌ Đã huỷ và xoá" if cancelled else "🗑 Đã xoá") +
+                                         f" giọng mẫu #{vid} ({esc(it.get('name', ''))})."))
+
+
+def setup_sample(vid: int) -> dict:
+    """After consent: analyse the sample, make it the topic-3 voice, read the two sample sentences in it."""
+    key = str(vid)
+    it = samples().get(key)
+    if not it or not it.get("consent"):
+        return reply(msg(f"Giọng mẫu #{vid} chưa được xác nhận."))
+    try:
+        stats = voiceclone.analyse(sample_dir(key) / it["file"], sample_dir(key))
+    except ValueError as e:
+        it["status"] = "failed"
+        _sample_save(key, it)
+        return reply(msg(f"⚠️ Giọng mẫu #{vid}: {esc(str(e))}\nGửi file khác bằng /giongmau.",
+                         kb([("🗑 Xoá mẫu này", f"gx:{vid}")])))
+    it.update(status="ready", stats=stats)
+    _sample_save(key, it)
+    p = stats.get("pauses") or {}
+    info = (f"🧬 <b>Giọng mẫu #{vid} sẵn sàng</b> · <i>{esc(it['name'])}</i>\n"
+            f"• Tiếng nói: {stats['speech']:.0f}/{stats['duration']:.0f} giây; đoạn tham chiếu {stats['ref_sec']:.1f} giây"
+            + (f"\n• Cao độ trung vị ~{stats['f0']:.0f} Hz" if stats.get("f0") else "")
+            + (f"\n• Ngắt của người nói: giữa vế ~{p['phrase']:.2f}s, giữa câu ~{p['sentence']:.2f}s" if p else
+               "\n• Mẫu ít chỗ ngắt: dùng khoảng ngắt của khuôn đọc")
+            + "\n• Giữ nguyên giọng, nhịp nói, không chỉnh EQ; chỉ chuẩn âm lượng -16 LUFS.")
+    if not voiceclone.available():
+        return reply(msg(info + "\n\n⚠️ VPS chưa cài mô hình sao chép giọng (VieNeu-TTS). Cập nhật VPS (lệnh đầu "
+                                "TIEN_DO.md) rồi bấm <b>▶️ Dùng</b> trong /giongmau."))
+    with LOCK:
+        DB_.kv_set(WVOICE_KEY, {"engine": "clone", "id": key})  # the topic-3 voice from now on
+    cid = it.get("cid")
+    if cid:
+        with LOCK:
+            item = DB_.get_content(int(cid))
+        if item and is_wisdom(item["script"]) and item["status"] in ("voice_review", "music_review"):
+            _wsave(int(cid), voice={"engine": "clone", "id": key})
+            act = "wvoice" if item["status"] == "voice_review" else "wmusicstep"
+            return reply(msg(info + f"\n\n⏳ Đang đọc lại video #{cid} bằng giọng mẫu…"),
+                         next_step={"action": act, "id": int(cid)})
+    sample = khuon_sample()
+    return reply(msg(info + "\n\n✅ Đặt làm <b>giọng đọc mặc định</b> cho các video Lời răn dạy. Nghe thử bên dưới:"),
+                 sample["messages"])
+
+
+def use_sample(vid: int, mid: int | None) -> dict:
+    v = {"engine": "clone", "id": str(vid)}
+    if not sample_ready(str(vid)):
+        return reply(clear_buttons(mid), msg(f"Giọng mẫu #{vid} chưa sẵn sàng."))
+    if not voiceclone.available():
+        return reply(msg("⚠️ VPS chưa cài mô hình sao chép giọng (VieNeu-TTS). Cập nhật VPS rồi thử lại."))
+    with LOCK:
+        DB_.kv_set(WVOICE_KEY, v)
+    return reply(clear_buttons(mid), msg(f"✅ Video Lời răn dạy từ giờ đọc bằng {esc(voice_label(v))}. ⏳ Đọc thử…"),
+                 next_step={"action": "kdsample"})
+
+
+def samples_cmd() -> dict:
+    """/giongmau: the uploaded sample voices + how to send one."""
+    items = samples()
+    cur = wisdom_voice_default()
+    lines = ["🧬 <b>Giọng mẫu</b> [GIONGMAU] — video Lời răn dạy đọc bằng đúng giọng trong file mẫu (sao chép giọng, "
+             "chạy trên VPS, miễn phí).", "",
+             "<b>Gửi mẫu:</b> <b>Trả lời (Reply) tin này</b> bằng file ghi âm (mp3, m4a, wav) hoặc <b>tin nhắn thoại</b>; "
+             "hoặc gửi file kèm chú thích <code>giọng mẫu Tên</code>.",
+             "• 10–60 giây đọc chậm rãi, đúng giọng muốn dùng, phòng yên tĩnh, không nhạc nền.",
+             "• Chỉ dùng giọng của bạn hoặc của người <b>đã đồng ý</b> — bot hỏi xác nhận trước khi dùng.", ""]
+    rows = []
+    for vid, it in sorted(items.items(), key=lambda kv: int(kv[0])):
+        on = cur == {"engine": "clone", "id": vid}
+        st = {"ready": "sẵn sàng", "pending": "chờ xác nhận", "analysing": "đang phân tích",
+              "failed": "không dùng được"}.get(it.get("status"), it.get("status"))
+        lines.append(f"{'✅' if on else '•'} #{vid} <b>{esc(it.get('name', ''))}</b> · {it.get('duration', 0):.0f}s · {st}"
+                     + (" · <i>đang dùng</i>" if on else ""))
+        btn = [("🗑 Xoá #" + vid, f"gx:{vid}")]
+        if it.get("status") == "ready" and not on:
+            btn.insert(0, ("▶️ Dùng #" + vid, f"gu:{vid}"))
+        rows.append(btn)
+    if not items:
+        lines.append("<i>Chưa có giọng mẫu nào.</i>")
+    if not voiceclone.available():
+        lines += ["", "⚠️ VPS chưa cài mô hình sao chép giọng (VieNeu-TTS): cập nhật VPS bằng lệnh đầu TIEN_DO.md."]
+    lines += ["", "Giọng đang dùng: " + esc(voice_label(cur)) + ". Đổi lại giọng máy: bước giọng đọc → 🎙 Giọng khác."]
+    return reply(msg("\n".join(lines), kb(*rows) if rows else None))
 
 
 # ---------------------------------------------------------------- topic 3: background music step
@@ -3427,6 +3647,8 @@ def _safe_name(name: str, ext: str) -> str:
 
 
 def receive_audio(body: dict) -> dict:
+    if is_voice_sample(body):
+        return receive_voice_sample(body)
     size = int(body.get("file_size") or 0)
     if size > 20 * 1024 * 1024:
         return reply(msg("⚠️ File nhạc lớn hơn 20 MB, bot không tải được. Hãy gửi bản mp3 nhẹ hơn."))
@@ -3457,7 +3679,7 @@ def music_target(ref: str) -> int | None:
     """Which video an uploaded track is for: the one replied to, else the one waiting for its music, else a topic-3
     video still before its music step."""
     with LOCK:
-        m = re.search(r"\[(?:NHAC|GIONGDOC|SUA|CHU|ANH):(\d+)", ref) or re.search(r"#(\d+)", ref)
+        m = re.search(r"\[(?:NHAC|SUA|CHU|ANH):(\d+)", ref) or re.search(r"#(\d+)", ref)
         if m:
             it = DB_.get_content(int(m.group(1)))
             if it and it["status"] in MUSIC_STEPS:
@@ -3947,7 +4169,7 @@ def publish_status(cid: int) -> dict:
 
 # ====================================================================== commands
 
-APP_VERSION = "14/12/2026 · khuôn đọc mới cho Lời răn dạy (/giongdoc)"
+APP_VERSION = "14/12/2026 · giọng mẫu cho Lời răn dạy (/giongmau)"
 
 
 def status_text() -> str:
@@ -4138,6 +4360,7 @@ def tg_command(body: dict = BODY, x_worker_token: str = TOKEN) -> dict:
              "/phongcach": lambda: style_cmd(str(body.get("text", ""))),
              "/drive": drive_cmd, "/giong": lambda: voice_cmd_text(str(body.get("text", ""))),
              "/giongdoc": lambda: khuon_cmd(str(body.get("text", ""))),
+             "/giongmau": samples_cmd,
              "/themnv": lambda: add_cast_cmd(str(body.get("text", ""))),
              "/clip": lambda: resend_prompts(str(body.get("text", ""))),
              "/tansuat": lambda: frequency_cmd(str(body.get("text", ""))),
@@ -4228,6 +4451,10 @@ def tg_button(body: dict = BODY, x_worker_token: str = TOKEN) -> dict:
         "nop": lambda: reply(clear_buttons(mid)),
         "gm": lambda: set_voice_mode(n, mid),
         "kd": lambda: khuon_button(n, mid),
+        "gk": lambda: consent_sample(n, mid),
+        "gn": lambda: delete_sample(n, mid, cancelled=True),
+        "gu": lambda: use_sample(n, mid),
+        "gx": lambda: delete_sample(n, mid),
         "gp": lambda: voice_sample(n),
         "gv": lambda: cycle_voice(n, mid),
         "ge": lambda: ask_voice_edit(n),
@@ -4424,6 +4651,8 @@ def cont(body: dict = BODY, x_worker_token: str = TOKEN) -> dict:
         return _safe(wisdom_voice_step, int(n), body.get("preset"), body.get("music"), body.get("text"))
     if action == "kdsample":
         return _safe(khuon_sample)
+    if action == "vsample":
+        return _safe(setup_sample, int(n))
     if action == "wmusicstep":
         return _safe(wisdom_music_step, int(n), body.get("music"))
     if action == "ownscript":

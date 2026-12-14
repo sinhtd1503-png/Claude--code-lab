@@ -3,6 +3,8 @@ FROM python:3.12-slim
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends ffmpeg fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
+# mô hình giọng mẫu (VieNeu-TTS) tải lần đầu vào thư mục data → còn nguyên khi dựng lại container
+ENV HF_HOME=/app/data/hf_cache
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY assets/fonts ./assets/fonts

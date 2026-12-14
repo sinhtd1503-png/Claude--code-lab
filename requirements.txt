@@ -9,3 +9,5 @@ google-genai>=3.0
 fastapi>=0.115
 uvicorn>=0.30
 numpy>=1.26
+# giọng mẫu (sao chép giọng) cho chủ đề 3: VieNeu-TTS v3 Turbo, chạy CPU bằng ONNX (Apache-2.0)
+vieneu>=3.8,<4
