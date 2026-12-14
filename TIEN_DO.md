@@ -1,6 +1,6 @@
 # Tiến độ dự án — TikTok Content Agent
 
-_Cập nhật: 03/12/2026_
+_Cập nhật: 14/12/2026_
 
 ## 🔄 Lệnh cập nhật VPS (sao chép và dán vào Termius)
 
@@ -128,17 +128,26 @@ Xây agent tự động cho kênh TikTok ngách **tuổi thơ, kỷ niệm gia �
 
 ### 📌 Tóm tắt thay đổi hôm nay (14/12/2026) — Khuôn đọc mới cho chủ đề 3 · Lời răn dạy
 - **Yêu cầu của chủ kênh:** áp một "khuôn đọc" mới cho giọng đọc Lời răn dạy: nhịp, ngắt, ngữ điệu, màu âm (không nhái giọng ai).
-- **Đã làm (nhánh `feat/khuon-doc-loiday`):**
+- **Đã làm (PR #51):**
   - **Khuôn đọc** lưu ở `config.yaml` → `topics.loiday.style`: tốc độ 4.2 âm tiết/giây (2 câu đầu 3.2), vế 6–8 âm tiết, lặng 0.25s giữa vế / 0.4s giữa câu / 1.0s trước câu kết, -16 LUFS, nhạc nền thấp hơn giọng 15 dB.
   - **Viết kịch bản:** câu 2–3 vế ngăn bằng dấu phẩy, mỗi vế 6–8 âm tiết, 2 câu mở chậm rãi, câu kết ngắn và khẳng định; vế đánh dấu bằng ` | ` (hiện trong tin kịch bản; khi tự nhập lời đọc có thể tự đánh dấu, không đánh thì bot tự chia).
   - **Giọng đọc:** đọc **từng vế** riêng (vế đầu câu cao hơn 8Hz rồi hạ giọng), ghép lại với khoảng lặng chính xác, canh tốc độ về đúng khuôn (giữ cao độ), hậu kỳ EQ + nén nhẹ + chuẩn âm lượng; phụ đề và mốc từng chữ đi theo timeline mới. Áp dụng cho edge-tts, Gemini TTS và **ElevenLabs** (mới, cần `ELEVENLABS_API_KEY`, có duyệt ngân sách).
   - **`/giongdoc`:** xem khuôn, nút **🔊 Nghe thử khuôn đọc** (2 câu mẫu), chỉnh nhanh cao độ, tốc độ, độ dài ngắt; gõ nhanh `/giongdoc pitch -12 rate -18 ngat 1.2`, `/giongdoc macdinh`.
 - **Kiểm thử:** thêm `tests/test_khuondoc.py` (52 kiểm tra, edge-tts giả lập): kịch bản 6 câu khớp thời lượng ±10%, khoảng lặng ±0.05s, -16 ±1 LUFS, phụ đề lệch ≤ 0.1s.
-- **Cần chủ kênh kiểm tra:** gõ `/giongdoc` → **🔊 Nghe thử** với giọng thật trên VPS; chưa thử ElevenLabs với khoá thật.
 - **Sửa lỗi: sửa lời đọc xong bot đứng yên** ("Đã lưu lời đọc bạn sửa… Bot sẽ đọc lời mới ở bước giọng đọc"):
   - Nguyên nhân: khi video đang ở bước **ảnh nền** hoặc **chữ & phụ đề**, bot chỉ lưu lời mới rồi dừng — không bật tự chạy, không gửi lại bước đang dở.
   - Đã sửa: sửa lời ở bước nào bot cũng **tự chạy tiếp** tới video (trừ khi bạn chọn 🖐 duyệt từng bước — khi đó bot gửi lại đúng bước đang dở để bấm tiếp). Chưa có ảnh nền thì bot báo đang chờ ảnh; có ảnh là tự chạy tiếp.
   - Kiểm thử: thêm `tests/test_sua_loi_doc.py` (14 kiểm tra; với mã cũ test tái hiện đúng lỗi).
+- **Trạng thái cuối ngày:**
+  - PR #51 (khuôn đọc + sửa lỗi sửa lời đọc) **đã merge** vào `main`. Cả 2 bộ test mới đạt (52 + 14 kiểm tra), chạy với giọng giả lập vì máy dev không gọi được edge-tts.
+  - VPS **chưa cập nhật** lên bản này. `config.yaml` có thay đổi: nếu lệnh cập nhật báo lỗi, chạy lệnh `git checkout config.yaml` ở đầu file rồi chạy lại.
+  - Video đang treo sau khi sửa lời đọc **không tự chạy lại** sau khi cập nhật: trả lời lại tin lời đọc một lần (hoặc bấm ✍️ Tự nhập lời đọc).
+- **Cần thử thật trên Telegram** (chưa chạy lần nào với dịch vụ thật):
+  - `/giongdoc` → **🔊 Nghe thử khuôn đọc**: nghe nhịp, ngắt, cao độ của giọng edge-tts thật; chỉnh nhanh nếu cần.
+  - Làm trọn 1 video `/kichban 3`: kịch bản có dấu ` | ` chia vế, thời lượng video gần đúng thời lượng chọn, nhạc nền nghe rõ nhưng không lấn giọng.
+  - Sửa lời đọc ở bước ảnh nền / chữ → bot phải tự chạy tiếp tới video.
+  - ElevenLabs: chưa thử với khoá thật (tuỳ chọn, chỉ khi thêm `ELEVENLABS_API_KEY`).
+  - Phụ đề vẫn hiện theo dòng; hiệu ứng karaoke từng chữ chưa làm (mốc từng chữ đã có sẵn).
 
 ### 📌 Tóm tắt thay đổi 03/12/2026 — Viết chủ đề khác hoàn toàn mới; tự nhập kịch bản xong tự chạy tiếp
 - **Yêu cầu / lỗi chủ kênh báo:**
@@ -502,14 +511,15 @@ Xây agent tự động cho kênh TikTok ngách **tuổi thơ, kỷ niệm gia �
 
 ## 📋 Các bước cần cấu hình tiếp
 
-1. **Cập nhật VPS** sau khi PR #49 merge (lệnh đầu file) → `/trangthai` phải thấy **🔖 Phiên bản: 03/12/2026 · …**. Kiểm tra `.env` trên VPS có `GEMINI_API_KEY` để dùng ảnh nền và giọng AI theo mô tả.
-2. `/font` → chọn font cho chữ đầu video, phụ đề, câu kết (xem ảnh minh hoạ).
-3. `/giong` → kiểm tra đang chọn **Khớp giọng nhân vật**.
-4. `/nhac` → có ít nhất 1 bài nhạc nền không bản quyền.
-5. `/doithu` → cập nhật kênh đối thủ nếu cần → **🔄 Lập kế hoạch mới** → duyệt.
-6. **Ảnh mẫu hiện đại:** `/nhanvat 2` → tạo ảnh từng người → gửi ảnh chú thích `2 Ông`, `2 Bà`…
-7. **Làm trọn 1 video mỗi chủ đề:** `/kichban 1` (ký ức) và `/kichban 2` (gia đình) → chọn số cảnh → duyệt kịch bản → duyệt nhạc → duyệt chữ → chọn tạo tay/tự động; `/kichban 3` → chọn thời lượng → duyệt kịch bản (hoặc ✍️ Tự nhập lời đọc → trả lời → tự chạy tiếp) → ảnh nền → chữ → giọng (thử ✍️ Mô tả giọng) → nhạc → video.
+1. **Cập nhật VPS** sau khi PR #51 merge (lệnh đầu file) → `/trangthai` phải thấy **🔖 Phiên bản: 14/12/2026 · khuôn đọc mới cho Lời răn dạy (/giongdoc)**. Kiểm tra `.env` trên VPS có `GEMINI_API_KEY` để dùng ảnh nền và giọng AI theo mô tả.
+2. `/giongdoc` → **🔊 Nghe thử khuôn đọc** → chỉnh cao độ / tốc độ / độ dài ngắt cho vừa tai.
+3. `/font` → chọn font cho chữ đầu video, phụ đề, câu kết (xem ảnh minh hoạ).
+4. `/giong` → kiểm tra đang chọn **Khớp giọng nhân vật**.
+5. `/nhac` → có ít nhất 1 bài nhạc nền không bản quyền.
+6. `/doithu` → cập nhật kênh đối thủ nếu cần → **🔄 Lập kế hoạch mới** → duyệt.
+7. **Ảnh mẫu hiện đại:** `/nhanvat 2` → tạo ảnh từng người → gửi ảnh chú thích `2 Ông`, `2 Bà`…
+8. **Làm trọn 1 video mỗi chủ đề:** `/kichban 1` (ký ức) và `/kichban 2` (gia đình) → chọn số cảnh → duyệt kịch bản → duyệt nhạc → duyệt chữ → chọn tạo tay/tự động; `/kichban 3` → chọn thời lượng → duyệt kịch bản (hoặc ✍️ Tự nhập lời đọc → trả lời → tự chạy tiếp) → ảnh nền → chữ → giọng (thử ✍️ Mô tả giọng) → nhạc → video.
    - Tạo tay: ưu tiên **🎞 Kéo dài** → Đoạn 1 dán prompt đầy đủ (thêm ảnh nhân vật ở Ingredients), đoạn sau bấm Extend và dán prompt kéo dài → tải toàn bộ video → trả lời tin **📥 Gửi video kéo dài**.
-8. **Đánh giá video:** ảnh bìa có chữ thông điệp; nhạc liền từ đầu đến cuối; câu kết ở đoạn cuối; giọng mỗi nhân vật giữ nguyên qua các clip; nhân vật giống nhau → gửi nhận xét cho Claude.
-9. **TikTok:** trên video đã duyệt bấm **🔁 Đăng lại TikTok** → đọc trạng thái bot báo → sửa theo gợi ý (kết nối lại `/tiktok`, thêm tài khoản vào Sandbox, đăng/xoá bớt bản nháp).
-10. Huỷ hoặc gia hạn Contabo trước ngày hết kỳ 1 tháng.
+9. **Đánh giá video:** ảnh bìa có chữ thông điệp; nhạc liền từ đầu đến cuối; câu kết ở đoạn cuối; giọng mỗi nhân vật giữ nguyên qua các clip; nhân vật giống nhau → gửi nhận xét cho Claude.
+10. **TikTok:** trên video đã duyệt bấm **🔁 Đăng lại TikTok** → đọc trạng thái bot báo → sửa theo gợi ý (kết nối lại `/tiktok`, thêm tài khoản vào Sandbox, đăng/xoá bớt bản nháp).
+11. Huỷ hoặc gia hạn Contabo trước ngày hết kỳ 1 tháng.
