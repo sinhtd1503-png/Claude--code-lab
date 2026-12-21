@@ -197,7 +197,8 @@ HELP = ("🤖 <b>Trợ lý kênh TikTok</b>\n\n"
         "/ngansach – chi phí tháng này\n"
         "/nhanvat – 6 nhân vật cố định (ảnh mẫu, ngoại hình, cách nói)\n"
         "/giong – nghe/chọn giọng từng nhân vật; /giong Ông pitch -10 rate -5 – nhập cao độ/tốc độ\n"
-        "/giongdoc – khuôn đọc Lời răn dạy: nghe thử, chỉnh nhanh cao độ, tốc độ, độ dài ngắt\n"
+        "/giongdoc – giọng đọc Lời răn dạy: 🎛 6 phương án giọng + chỉnh tốc độ, độ lớn, độ trầm, độ khàn, nhấn giọng, "
+        "ngắt nghỉ → nghe thử; khuôn đọc chung\n"
         "/giongmau – gửi file giọng mẫu: video Lời răn dạy đọc bằng đúng giọng đó (người nói phải đồng ý)\n"
         "/themnv Tên - vai – thêm nhân vật mới (vd /themnv Cô Lan - cô giáo)\n"
         "📷 Gửi ảnh + chú thích tên nhân vật (vd 'Ông', 'Bé Na') – ảnh mẫu (gửi 1 lần, dùng mãi)\n"
@@ -990,9 +991,12 @@ def music_level_override(item: dict) -> dict:
 
 def cfg_for(item: dict) -> dict:
     vid = {**S.raw.get("video", {})}
-    if is_wisdom((item or {}).get("script")) and khuon_on():
-        # reading template: the music bed sits 14–16 dB under the voice (config loiday.style.music_below_voice_db)
-        vid["music_below_voice_db"] = float(khuondoc.settings(wstyle())["music_below_voice_db"])
+    sc = (item or {}).get("script") or {}
+    tone = ((sc.get("wisdom") or {}).get("voice") or {}).get("tone") if is_wisdom(sc) else None
+    if is_wisdom(sc) and (khuon_on() or tone):
+        # reading template: the music bed sits 14–16 dB under the voice (config loiday.style.music_below_voice_db);
+        # the loudness layer moves the voice and this gap together, so the music stays where it was
+        vid["music_below_voice_db"] = float(khuondoc.settings(wstyle(), None, tone)["music_below_voice_db"])
     db = float((((item or {}).get("script") or {}).get("audio") or {}).get("music_db") or 0)
     if db:
         vid["music_below_voice_db"] = float(vid.get("music_below_voice_db", 12)) - db
@@ -1371,14 +1375,16 @@ def reading_estimate(sc: dict) -> tuple[int, float]:
     syl = sum(khuondoc.syllables(khuondoc.clean(x)) for x in lines)
     if not khuon_on():
         return syl, syl / 2.3
-    st = khuondoc.settings(wstyle(), wtweaks())
-    return syl, khuondoc.expected_duration(khuondoc.plan(lines, st), st)
+    v = (sc.get("wisdom") or {}).get("voice") or wisdom_voice_default()
+    st = khuondoc.for_voice(khuondoc.settings(wstyle(), wtweaks(), v.get("tone")), v)
+    return syl, khuondoc.expected_duration(khuondoc.plan(lines, st, v if not v.get("engine") else None), st)
 
 
 def _write_wisdom(idea: dict, feedback=None, previous=None) -> tuple[dict, str]:
     w = series.write_wisdom(topic_niche("loiday"), idea, int(idea.get("target_sec") or wcfg().get("target_sec", 60)),
                             owner_notes(),
-                            feedback=feedback, previous=previous, style=wstyle()).model_dump()
+                            feedback=feedback, previous=previous, style=wstyle(),
+                            tone=wisdom_voice_default().get("tone")).model_dump()
     raw = [ln.strip() for ln in w.pop("lines")]
     marks = w.pop("doc_phrases", None) or []
     marks = marks if len(marks) == len(raw) else []
@@ -1739,6 +1745,16 @@ def cycle_sub(cid: int, mid: int | None) -> dict:
 
 
 def _wvoice(p: dict) -> dict:
+    """_wvoice_base + the tone layers ("tone", see khuondoc.LAYERS) and the voice option it came from ("option")."""
+    out = _wvoice_base(p)
+    if (p or {}).get("tone"):
+        out["tone"] = khuondoc.tone(p["tone"])
+    if (p or {}).get("option"):
+        out["option"] = str(p["option"])
+    return out
+
+
+def _wvoice_base(p: dict) -> dict:
     """A voice spec in canonical form: edge-tts {voice, pitch, rate}, Gemini {engine, name, style} or
     ElevenLabs {engine, voice_id, style} (style = the voice description; empty = the template's voice_en) or
     a sample voice {engine: clone, id} (giọng mẫu, see /giongmau)."""
@@ -1776,7 +1792,7 @@ def wisdom_voice_default() -> dict:
     base = wcfg().get("voice") or {"voice": "vi-VN-NamMinhNeural", "pitch": "-10Hz", "rate": "-12%"}
     if kv.get("engine") in ("gemini", "elevenlabs", "clone") and engine_ok(kv):
         return _wvoice(kv)
-    return _wvoice({**base, **{k: kv[k] for k in ("voice", "pitch", "rate") if kv.get(k)}})
+    return _wvoice({**base, **{k: kv[k] for k in ("voice", "pitch", "rate", "tone", "option") if kv.get(k)}})
 
 
 def wvoice_presets() -> list[tuple[str, dict]]:
@@ -1794,6 +1810,11 @@ def wvoice_presets() -> list[tuple[str, dict]]:
 
 def voice_label(v: dict) -> str:
     v = _wvoice(v)
+    if v.get("option") or v.get("tone"):
+        opt = next((o for o in wvoice_options() if o["voice"].get("option") == v.get("option")), None)
+        base = opt["label"] if opt else voice_label({k: x for k, x in v.items() if k not in ("tone", "option")})
+        lv = khuondoc.tone_label(v.get("tone"), only_changed=True)
+        return base + (f" ({lv})" if lv else "")
     hit = next((lb for lb, pv in wvoice_presets() if pv == v and lb), None)
     if hit:
         return hit
@@ -1874,15 +1895,11 @@ def voice_review_msg(cid: int, note: str = "") -> dict:
     v = (sc.get("wisdom") or {}).get("voice") or wisdom_voice_default()
     cap = (f"🎙 <b>#{cid} · Bước 4/5 – duyệt giọng đọc</b> [GIONGDOC:{cid}] ({a.get('total', 0):.0f}s, chỉ giọng – nhạc "
            f"duyệt ở bước sau)\n🗣 Giọng: <b>{esc(voice_label(v))}</b>\n" + (f"{note}\n" if note else "")
-           + "\nKhông ưng: <b>🎙 Giọng khác</b>, hoặc <b>✍️ Mô tả giọng</b> / <b>Trả lời</b> tin này bằng mô tả giọng "
-             "muốn có, vd <i>giọng ông cụ khàn, chậm rãi, như kể chuyện cho cháu</i>, <i>giọng nữ trẻ, trong, nhẹ "
-             "nhàng</i>"
-           + (" — hệ thống tạo giọng AI mới theo mô tả và gửi nghe thử." if gemini_ok() else
-              " (chưa có GEMINI_API_KEY: chỉ chỉnh được giọng nam/nữ, độ trầm và tốc độ).")
-           + "\n🧬 Hoặc <b>Trả lời</b> tin này bằng <b>file ghi âm / tin nhắn thoại</b> giọng mẫu (người nói đã đồng ý): "
-             "video đọc bằng đúng giọng đó (/giongmau).")
+           + f"\nKhông ưng: bấm <b>🎛 Phương án giọng</b> → chọn 1 trong {len(wvoice_options())} phương án → chỉnh tốc độ, "
+             "độ lớn, độ trầm, độ khàn, nhấn giọng, ngắt nghỉ → 🔊 nghe thử → duyệt. Vẫn chưa ưng mới cần mô tả giọng "
+             "bằng lời hoặc gửi file giọng mẫu.")
     rows = [[("✅ Duyệt giọng đọc", f"na:{cid}")],
-            [("🎙 Giọng khác", f"nv:{cid}"), ("✍️ Tự nhập giọng", f"vd:{cid}")],
+            [("🎛 Phương án giọng", f"vo:{cid}")],
             [("✍️ Tự nhập lời đọc", f"we:{cid}")]]
     if a.get("preview") and (DATA / a["preview"]).is_file():
         return media("audio", DATA / a["preview"], cap[:1000], kb(*rows))
@@ -1898,8 +1915,76 @@ def describe_voice_prompt(cid: int) -> dict:
                "Bot tạo giọng theo mô tả và gửi nghe thử.")
 
 
-def wisdom_voice_step(cid: int, preset=None, music=None, text=None) -> dict:
-    """Voice step: a preset ("next") or the owner's description (a new AI voice when Gemini is available)."""
+TONE_WORDS = (  # (regex on the deaccented text, layer, steps: + = towards the last level of the layer)
+    (r"bot\s*khan|het\s*khan|khong\s*khan|trong\s*(?:hon|treo)|\btrong\b", "rasp", -9),
+    (r"\bkhan\b|\bduc\b|\bom\b", "rasp", 1),
+    (r"tram|sau\s*(?:hon|lang)?\b|thap\s*hon|\bgia\s*hon", "depth", 1),
+    (r"cao\s*hon|\bthanh\s*hon|\btre\s*hon", "depth", -1),
+    (r"nhanh|le\s*hon", "speed", 1),
+    (r"cham|tu\s*ton|thong\s*tha", "speed", -1),
+    (r"\bto\s*(?:hon|ro|len)?\b|\blon\s*hon|vang\s*hon|manh\s*me", "loud", 1),
+    (r"nho\s*(?:hon|nhe|lai)|thi\s*tham|thu\s*thi|khe\s*hon", "loud", -1),
+    (r"nhan\s*(?:manh|giong|nhieu)|\bnhan\s*hon|truyen\s*cam", "stress", 1),
+    (r"\bdeu\b|bot\s*nhan|khong\s*nhan", "stress", -1),
+    (r"(?:ngat|nghi|dung)\s*(?:lau|dai)|(?:lau|dai)\s*hon", "pause", 1),
+    (r"(?:ngat|nghi|dung)\s*(?:ngan|it)|lien\s*mach", "pause", -1),
+)
+
+
+def parse_tone(text: str, cur: dict | None) -> tuple[dict, list[str]] | None:
+    """Short requests about the tone layers ('trầm hơn', 'khàn hơn nữa', 'nhỏ nhẹ, chậm') → (tone, what changed)."""
+    tone, notes, seen = khuondoc.tone(cur), [], set()
+    for rx, layer, step in TONE_WORDS:
+        t = next((c for c in re.split(r"[,;.\n]|\bva\b|\bvoi\b", deaccent(str(text).lower())) if re.search(rx, c)), None)
+        if layer in seen or t is None:
+            continue
+        seen.add(layer)
+        many = 2 if re.search(r"nua|nhieu|han\s*luon|that\s*(?:nhieu|ro)|\brat\b", t) else 1  # in that clause only
+        levels = list(khuondoc.LAYERS[layer]["levels"])
+        i = levels.index(tone[layer])
+        j = max(0, min(len(levels) - 1, i + (step * many if abs(step) < 9 else step)))
+        if layer == "speed" and step < 0 and re.search(r"\bcham\s*rai\b", t) and i == j:
+            continue
+        tone[layer] = levels[j]
+        notes.append(f"{khuondoc.LAYERS[layer]['label'].split(' ', 1)[1].lower()}: "
+                     f"{khuondoc.LAYERS[layer]['levels'][levels[j]][0].lower()}")
+    return (tone, notes) if notes else None
+
+
+def describe_voice(text: str, cur: dict, resume: dict) -> tuple[dict, str]:
+    """The owner's words → a voice. Short requests about the layers / male-female are applied directly (free);
+    a description goes to Claude, which picks the base voice AND the level of every layer (Gemini TTS when there is a
+    key) — the layers are always applied, so the change is always heard."""
+    quick = parse_tone(text, cur.get("tone"))
+    got = parse_voice(text, _wvoice_base(cur)) if not cur.get("engine") else None
+    if (quick or got) and len(text.split()) <= 6:
+        v = {**(got[0] if got else _wvoice_base(cur)), "tone": quick[0] if quick else cur.get("tone")}
+        if cur.get("option") and (not got or got[0].get("voice") == cur.get("voice")):
+            v["option"] = cur["option"]
+        notes = (quick[1] if quick else []) + (got[1] if got else [])
+        return _wvoice(v), "✍️ <i>" + esc("; ".join(notes) or "giữ như cũ") + "</i>"
+    est = float(((S.raw.get("budget") or {}).get("services", {}).get("claude", {})).get("est_fix_usd", 0.03))
+    if gemini_ok():
+        with LOCK:
+            BUDGET.ensure("claude", est, "Thiết kế giọng đọc theo mô tả.", resume=resume)
+        pick = wisdom.design_voice(text, cur)
+        voice = {"engine": "gemini", "name": pick.name, "style": pick.style_en, "tone": pick.tone.model_dump()}
+    else:
+        with LOCK:
+            BUDGET.ensure("claude", est, "Chỉnh giọng đọc theo mô tả.", resume=resume)
+        pick = wisdom.voice_from_text(text, cur)
+        voice = {"voice": pick.voice, "pitch": norm_pitch(pick.pitch), "rate": norm_rate(pick.rate),
+                 "tone": pick.tone.model_dump()}
+    voice = _wvoice(voice)
+    lv = khuondoc.tone_label(voice.get("tone"), only_changed=True)
+    return voice, f"✍️ <i>{esc(pick.note_vi)}</i>" + (f"\n🎛 {esc(lv)}" if lv else "")
+
+
+def wisdom_voice_step(cid: int, preset=None, music=None, text=None, draft=False) -> dict:
+    """Voice step: a preset ("next"), the voice tuned in 🎛 Phương án giọng (draft) or the owner's description.
+    cid 0 = no video: a description for the default voice (from /giongdoc)."""
+    if cid == 0 and text:
+        return describe_default_voice(text)
     with LOCK:
         item = DB_.get_content(cid)
     if not item or not is_wisdom(item["script"]) or item["status"] != "voice_review":
@@ -1910,26 +1995,11 @@ def wisdom_voice_step(cid: int, preset=None, music=None, text=None) -> dict:
     if preset == "next":
         ps = [v for _, v in wvoice_presets()]
         voice = ps[(ps.index(cur) + 1) % len(ps)] if cur in ps else ps[0]
+    if draft:
+        voice = _draft(cid) or None
+        note = "🎛 Giọng theo phương án bạn đã chỉnh và nghe thử." if voice else ""
     if text:
-        got = parse_voice(text, cur) if not cur.get("engine") and not gemini_ok() else None
-        est = float(((S.raw.get("budget") or {}).get("services", {}).get("claude", {})).get("est_fix_usd", 0.03))
-        if got:
-            voice, notes = got
-            note = "✍️ <i>" + esc("; ".join(notes) or "giữ như cũ") + "</i>"
-        elif gemini_ok():
-            with LOCK:
-                BUDGET.ensure("claude", est, "Thiết kế giọng đọc theo mô tả.",
-                              resume={"action": "wvoice", "id": cid, "text": text})
-            pick = wisdom.design_voice(text, cur)
-            voice = {"engine": "gemini", "name": pick.name, "style": pick.style_en}
-            note = f"✍️ <i>{esc(pick.note_vi)}</i>"
-        else:
-            with LOCK:
-                BUDGET.ensure("claude", est, "Chỉnh giọng đọc theo mô tả.",
-                              resume={"action": "wvoice", "id": cid, "text": text})
-            pick = wisdom.voice_from_text(text, cur)
-            voice = {"voice": pick.voice, "pitch": norm_pitch(pick.pitch), "rate": norm_rate(pick.rate)}
-            note = f"✍️ <i>{esc(pick.note_vi)}</i>"
+        voice, note = describe_voice(text, cur, {"action": "wvoice", "id": cid, "text": text})
     try:
         prepare_wisdom_audio(cid, voice=voice)
     except BudgetNeeded:
@@ -1944,7 +2014,7 @@ def wisdom_voice_step(cid: int, preset=None, music=None, text=None) -> dict:
     if voice:
         with LOCK:
             DB_.kv_set(WVOICE_KEY, _wvoice(voice))  # remembered for the next topic-3 videos
-    if preset is None and not text:
+    if preset is None and not text and not draft:
         return auto_chain(cid, reply(voice_review_msg(cid, note)), approve_wisdom_voice)
     return reply(voice_review_msg(cid, note))
 
@@ -1957,6 +2027,213 @@ def approve_wisdom_voice(cid: int, mid: int | None) -> dict:
         DB_.update_content(cid, status="music_review")
     return reply(clear_buttons(mid), msg(f"✅ Đã duyệt giọng đọc #{cid}.\n🎵 <b>Bước 5/5 – nhạc nền:</b> đang ghép thử "
                                          "giọng + nhạc…"), next_step={"action": "wmusicstep", "id": cid})
+
+
+# ---------------------------------------------------------------- topic 3: phương án giọng (options + tone layers)
+# 🎛 Phương án giọng: 1) pick one of the voice options (+ the giọng mẫu already set up), 2) tune its tone layers
+# (khuondoc.LAYERS: speed, loudness, depth, rasp, stress, pauses), 3) 🔊 listen, ✅ use. Still not right → a
+# description in words, or a giọng mẫu file. cid 0 = no video (the default voice, from /giongdoc).
+
+NAM, NU = "vi-VN-NamMinhNeural", "vi-VN-HoaiMyNeural"
+VOICE_OPTIONS = [  # config topics.loiday.voice_options replaces these
+    {"key": "ongcu", "label": "👴 Ông cụ từng trải", "desc": "nam lớn tuổi, chậm rãi, trầm, hơi khàn, ngắt dài",
+     "voice": NAM, "pitch": "-10Hz", "rate": "-12%",
+     "tone": {"speed": "cham", "depth": "tram", "rasp": "hoi", "pause": "dai"}},
+    {"key": "cha", "label": "👨 Người cha trầm ấm", "desc": "nam trung niên, ấm, rõ, nhịp vừa",
+     "voice": NAM, "pitch": "-10Hz", "rate": "-12%", "tone": {"depth": "tram"}},
+    {"key": "demkhuya", "label": "🎙 Phát thanh viên đêm khuya", "desc": "nam, rất trầm, nhỏ nhẹ, đều, chậm",
+     "voice": NAM, "pitch": "-10Hz", "rate": "-12%",
+     "tone": {"speed": "cham", "loud": "nho", "depth": "sau", "stress": "deu", "pause": "dai"}},
+    {"key": "me", "label": "👩 Người mẹ dịu dàng", "desc": "nữ, nhẹ nhàng, thủ thỉ, chậm",
+     "voice": NU, "pitch": "-5Hz", "rate": "-10%", "tone": {"speed": "cham", "loud": "nho"}},
+    {"key": "ba", "label": "👵 Bà kể chuyện", "desc": "nữ lớn tuổi, trầm, hơi khàn, chậm, ngắt dài",
+     "voice": NU, "pitch": "-15Hz", "rate": "-14%",
+     "tone": {"speed": "cham", "depth": "tram", "rasp": "hoi", "pause": "dai"}},
+    {"key": "anh", "label": "🧑 Người anh tâm tình", "desc": "nam trẻ, to rõ, nhấn mạnh, ngắt gọn",
+     "voice": NAM, "pitch": "-4Hz", "rate": "-8%", "tone": {"loud": "lon", "stress": "manh", "pause": "ngan"}},
+]
+VDRAFT_KEY = "voice_draft"   # {str(cid): {"voice": voice being tuned, "changed": [layers changed since listening]}}
+LAYER_KEYS = list(khuondoc.LAYERS)
+
+
+def wvoice_options() -> list[dict]:
+    """[{label, desc, voice}] — the configured options (engine available) + every ready giọng mẫu."""
+    out = []
+    for o in wcfg().get("voice_options") or VOICE_OPTIONS:
+        v = _wvoice({**o, "option": o.get("key") or o.get("label"), "tone": o.get("tone") or {}})
+        v["tone"] = khuondoc.tone(o.get("tone"))
+        if engine_ok(v):
+            out.append({"label": str(o.get("label") or o.get("key")), "desc": str(o.get("desc") or ""), "voice": v})
+    for vid, it in samples().items():
+        v = {"engine": "clone", "id": vid, "option": f"mau{vid}", "tone": khuondoc.tone(None)}
+        if it.get("status") == "ready" and engine_ok(v):
+            out.append({"label": f"🧬 Giọng mẫu: {it.get('name') or vid}", "desc": "đúng giọng trong file mẫu",
+                        "voice": v})
+    return out
+
+
+def _drafts() -> dict:
+    with LOCK:
+        return DB_.kv_get(VDRAFT_KEY) or {}
+
+
+def _draft(cid: int) -> dict:
+    return dict((_drafts().get(str(cid)) or {}).get("voice") or {})
+
+
+def _draft_set(cid: int, voice: dict, changed: list[str] | None = None) -> None:
+    with LOCK:
+        kv = DB_.kv_get(VDRAFT_KEY) or {}
+        kv[str(cid)] = {"voice": voice, "changed": changed or []}
+        DB_.kv_set(VDRAFT_KEY, kv)
+
+
+def _current_voice(cid: int) -> dict:
+    if cid:
+        with LOCK:
+            item = DB_.get_content(cid)
+        v = ((item or {}).get("script") or {}).get("wisdom", {}).get("voice") if item else None
+        if v:
+            return _wvoice(v)
+    return wisdom_voice_default()
+
+
+def voice_options_msg(cid: int, note: str = "") -> dict:
+    opts = wvoice_options()
+    cur = _current_voice(cid)
+    lines = ["🎛 <b>Phương án giọng · Lời răn dạy</b>" + (f" · video #{cid}" if cid else "") + f" [GIONGDOC:{cid}]",
+             "<b>Bước 1/3:</b> chọn phương án gần ý bạn nhất. <b>Bước 2:</b> chỉnh tốc độ, độ lớn, độ trầm, độ khàn, "
+             "nhấn giọng, ngắt nghỉ. <b>Bước 3:</b> 🔊 nghe thử rồi ✅ dùng.", ""]
+    for i, o in enumerate(opts, 1):
+        on = o["voice"].get("option") == cur.get("option")
+        lines.append(f"{'✅' if on else f'{i}.'} <b>{esc(o['label'])}</b> — {esc(o['desc'])}")
+    if note:
+        lines += ["", note]
+    btn = [(o["label"], f"vp:{cid * 100 + i}") for i, o in enumerate(opts[:99])]
+    rows = [btn[i:i + 2] for i in range(0, len(btn), 2)]
+    rows.append([("😕 Không phương án nào hợp", f"vz:{cid}")])
+    return msg("\n".join(lines), kb(*rows))
+
+
+def layers_kb(cid: int, v: dict, changed: list[str] | None = None) -> dict:
+    t = khuondoc.tone(v.get("tone"))
+    rows = []
+    for li, layer in enumerate(LAYER_KEYS):
+        icon = khuondoc.LAYERS[layer]["label"].split(" ", 1)[0]
+        rows.append([(f"{icon} {'✅' if t[layer] == key else ''}{name}", f"vl:{cid * 1000 + li * 10 + j}")
+                     for j, (key, (name, _)) in enumerate(khuondoc.LAYERS[layer]["levels"].items())])
+    n = len(changed or [])
+    rows.append([("🔊 Nghe thử ngay" + (f" (đã chỉnh {n} lớp)" if n else ""), f"vt:{cid}"),
+                 ("✅ Dùng giọng này", f"vu:{cid}")])
+    rows.append([("↩️ Phương án khác", f"vo:{cid}"), ("😕 Vẫn chưa ưng", f"vz:{cid}")])
+    return kb(*rows)
+
+
+def pick_voice_option(n: int, mid: int | None) -> dict:
+    cid, i = divmod(n, 100)
+    opts = wvoice_options()
+    if not 0 <= i < len(opts):
+        return reply(msg("Phương án này không còn. Bấm lại 🎛 Phương án giọng."))
+    v = dict(opts[i]["voice"])
+    _draft_set(cid, v)
+    return reply(clear_buttons(mid), msg(f"⏳ Đang đọc thử <b>{esc(opts[i]['label'])}</b>…"),
+                 next_step={"action": "vtry", "id": cid})
+
+
+def set_voice_layer(n: int, mid: int | None) -> dict:
+    cid, rest = divmod(n, 1000)
+    li, j = divmod(rest, 10)
+    if not 0 <= li < len(LAYER_KEYS):
+        return reply()
+    layer = LAYER_KEYS[li]
+    levels = list(khuondoc.LAYERS[layer]["levels"])
+    if not 0 <= j < len(levels):
+        return reply()
+    d = _drafts().get(str(cid)) or {}
+    v = dict(d.get("voice") or _current_voice(cid))
+    t = khuondoc.tone(v.get("tone"))
+    changed = list(d.get("changed") or [])
+    if t[layer] != levels[j]:
+        t[layer] = levels[j]
+        changed = changed + ([layer] if layer not in changed else [])
+    v["tone"] = t
+    _draft_set(cid, v, changed)
+    if not mid:
+        return reply(msg("🎛 " + esc(khuondoc.tone_label(t)), layers_kb(cid, v, changed)))
+    return reply({"method": "editMessageReplyMarkup",
+                  "payload": {"chat_id": CHAT, "message_id": mid, "reply_markup": layers_kb(cid, v, changed)}})
+
+
+def voice_try(cid: int) -> dict:
+    """🔊 The voice being tuned reads two sentences (the video's own first two, else the template's sample) → audio
+    with the layer buttons, so the owner can tune and listen again."""
+    v = _draft(cid) or _current_voice(cid)
+    lines = []
+    if cid:
+        with LOCK:
+            item = DB_.get_content(cid)
+        if item and is_wisdom(item["script"]):
+            lines = khuondoc.reading_lines(item["script"])[:2]
+    lines = lines or list(khuondoc.settings(wstyle()).get("sample_lines") or khuondoc.DEFAULTS["sample_lines"])[:2]
+    svc = {"gemini": "gemini_tts", "elevenlabs": "elevenlabs_tts"}.get(v.get("engine") or "")
+    if svc:
+        with LOCK:
+            BUDGET.ensure(svc, 0.01, "Nghe thử phương án giọng (2 câu).", resume={"action": "vtry", "id": cid})
+    if v.get("engine") == "clone" and not engine_ok(v):
+        return reply(msg("⚠️ Giọng mẫu này chưa dùng được (VPS chưa cài mô hình hoặc giọng đã xoá).",
+                         kb([("↩️ Phương án khác", f"vo:{cid}")])))
+    root = DATA / "audio" / "phuongan"
+    d = root / f"try_{now_ts()}_{secrets.token_hex(2)}"
+    meta = khuondoc.read(lines, resolve_voice(v), d, wstyle(), wtweaks(),
+                         model=wcfg().get("tts_model") or "gemini-2.5-flash-preview-tts")
+    if svc:
+        with LOCK:
+            BUDGET.record(svc, 0.01, "nghe thử phương án giọng")
+    for old in root.glob("try_*"):
+        if old != d and old.is_dir():
+            for f in old.iterdir():
+                f.unlink(missing_ok=True)
+            old.rmdir()
+    _draft_set(cid, v)  # listened: the change counter starts again
+    cap = (f"🔊 <b>Nghe thử · {esc(voice_label(v))}</b> [GIONGDOC:{cid}] · {meta['duration']:.1f}s\n"
+           "<b>Bước 3/3:</b> ưng thì bấm <b>✅ Dùng giọng này</b>" + (f" (đọc lại video #{cid})" if cid else "") + ".\n"
+           "Chưa ưng: chỉnh các hàng dưới (✅ = đang chọn) rồi 🔊 nghe lại. Hàng: ⏩ tốc độ · 🔊 độ lớn · 🎚 độ trầm · "
+           "🪵 độ khàn · 💥 nhấn giọng · ⏸ ngắt nghỉ.")
+    return reply(media("audio", Path(meta["path"]), cap[:1000], layers_kb(cid, v)))
+
+
+def use_voice_draft(cid: int, mid: int | None) -> dict:
+    v = _draft(cid)
+    if not v:
+        return reply(msg("Chưa có phương án nào đang chỉnh. Bấm 🎛 Phương án giọng để chọn."))
+    v = _wvoice(v)
+    with LOCK:
+        DB_.kv_set(WVOICE_KEY, v)  # the topic-3 voice from now on
+        item = DB_.get_content(cid) if cid else None
+    head = f"✅ Từ giờ video Lời răn dạy đọc bằng <b>{esc(voice_label(v))}</b>."
+    if item and item["status"] == "voice_review":
+        return reply(clear_buttons(mid), msg(head + f"\n⏳ Đang đọc lại lời của video #{cid}…"),
+                     next_step={"action": "wvoice", "id": cid, "draft": 1})
+    return reply(clear_buttons(mid), msg(head + " Chỉnh nhịp / ngắt chung: /giongdoc."))
+
+
+def voice_fallback_msg(cid: int) -> dict:
+    return msg(f"😕 <b>Vẫn chưa ưng giọng?</b> [GIONGDOC:{cid}] Còn 2 cách:\n\n"
+               "1) ✍️ <b>Mô tả bằng lời:</b> <b>Trả lời (Reply) tin này</b> bằng mô tả giọng muốn có, vd <i>giọng ông cụ "
+               "miền Bắc, khàn, chậm rãi như kể chuyện cho cháu</i>. Hệ thống chọn giọng gốc và mức của từng lớp theo "
+               "mô tả rồi gửi nghe thử" + (" (giọng AI Gemini)" if gemini_ok() else "") + ".\n"
+               "2) 🧬 <b>Giọng mẫu:</b> <b>Trả lời tin này</b> bằng <b>file ghi âm / tin nhắn thoại</b> 10–60 giây (giọng "
+               "của bạn hoặc người <b>đã đồng ý</b>): video đọc bằng đúng giọng đó.",
+               kb([("↩️ Quay lại phương án giọng", f"vo:{cid}")], [("🧬 Giọng mẫu đã có", "vs:0")]))
+
+
+def describe_default_voice(text: str) -> dict:
+    """A description sent from the /giongdoc panel (no video): it becomes the voice being tuned → listen."""
+    cur = _draft(0) or wisdom_voice_default()
+    voice, note = describe_voice(text, cur, {"action": "wvoice", "id": 0, "text": text})
+    _draft_set(0, voice)
+    r = voice_try(0)
+    return {**r, "messages": [msg(note)] + r["messages"]} if note else r
 
 
 # ---------------------------------------------------------------- topic 3: the reading template (/giongdoc)
@@ -1976,7 +2253,8 @@ def _kd_set(**changes) -> dict:
 
 
 def _kd_buttons() -> dict:
-    return kb([("🔊 Nghe thử khuôn đọc", "kd:0")],
+    return kb([("🎛 Phương án giọng (6 giọng + chỉnh lớp)", "vo:0")],
+              [("🔊 Nghe thử khuôn đọc", "kd:0")],
               [("🔉 Cao độ −2Hz", "kd:1"), ("🔊 Cao độ +2Hz", "kd:2")],
               [("🐢 Chậm hơn 5%", "kd:3"), ("🐇 Nhanh hơn 5%", "kd:4")],
               [("⏸ Ngắt ngắn hơn", "kd:5"), ("⏸ Ngắt dài hơn", "kd:6")],
@@ -2289,7 +2567,7 @@ def samples_cmd() -> dict:
         lines.append("<i>Chưa có giọng mẫu nào.</i>")
     if not voiceclone.available():
         lines += ["", "⚠️ VPS chưa cài mô hình sao chép giọng (VieNeu-TTS): cập nhật VPS bằng lệnh đầu TIEN_DO.md."]
-    lines += ["", "Giọng đang dùng: " + esc(voice_label(cur)) + ". Đổi lại giọng máy: bước giọng đọc → 🎙 Giọng khác."]
+    lines += ["", "Giọng đang dùng: " + esc(voice_label(cur)) + ". Đổi lại giọng máy: /giongdoc → 🎛 Phương án giọng."]
     return reply(msg("\n".join(lines), kb(*rows) if rows else None))
 
 
@@ -4169,7 +4447,7 @@ def publish_status(cid: int) -> dict:
 
 # ====================================================================== commands
 
-APP_VERSION = "14/12/2026 · giọng mẫu cho Lời răn dạy (/giongmau)"
+APP_VERSION = "21/12/2026 · phương án giọng cho Lời răn dạy (🎛 6 giọng + chỉnh lớp)"
 
 
 def status_text() -> str:
@@ -4451,6 +4729,13 @@ def tg_button(body: dict = BODY, x_worker_token: str = TOKEN) -> dict:
         "nop": lambda: reply(clear_buttons(mid)),
         "gm": lambda: set_voice_mode(n, mid),
         "kd": lambda: khuon_button(n, mid),
+        "vo": lambda: reply(voice_options_msg(n)),
+        "vp": lambda: pick_voice_option(n, mid),
+        "vl": lambda: set_voice_layer(n, mid),
+        "vt": lambda: reply(msg("⏳ Đang đọc thử…"), next_step={"action": "vtry", "id": n}),
+        "vu": lambda: use_voice_draft(n, mid),
+        "vz": lambda: reply(voice_fallback_msg(n)),
+        "vs": lambda: samples_cmd(),
         "gk": lambda: consent_sample(n, mid),
         "gn": lambda: delete_sample(n, mid, cancelled=True),
         "gu": lambda: use_sample(n, mid),
@@ -4648,7 +4933,10 @@ def cont(body: dict = BODY, x_worker_token: str = TOKEN) -> dict:
     if action == "wimage":
         return _safe(wisdom_image, int(n), str(body.get("extra") or "")[:1500], str(body.get("source") or "auto"))
     if action == "wvoice":
-        return _safe(wisdom_voice_step, int(n), body.get("preset"), body.get("music"), body.get("text"))
+        return _safe(wisdom_voice_step, int(n), body.get("preset"), body.get("music"), body.get("text"),
+                     bool(body.get("draft")))
+    if action == "vtry":
+        return _safe(voice_try, int(n))
     if action == "kdsample":
         return _safe(khuon_sample)
     if action == "vsample":

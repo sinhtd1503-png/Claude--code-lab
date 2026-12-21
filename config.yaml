@@ -281,6 +281,25 @@ topics:
       settling down at its end.
     elevenlabs_usd_per_min: 0.15    # ước tính chi phí ElevenLabs cho 1 phút lời đọc
     voice: {voice: "vi-VN-NamMinhNeural", pitch: "-10Hz", rate: "-12%"}   # giọng đọc mặc định (trầm ấm)
+    # 🎛 PHƯƠNG ÁN GIỌNG (bước giọng đọc → 🎛 Phương án giọng, hoặc /giongdoc): chọn 1 phương án → chỉnh từng lớp →
+    # nghe thử → dùng. Lớp (tone) và các mức: speed cham/vua/nhanh · loud nho/vua/lon · depth cao/vua/tram/sau ·
+    # rasp trong/hoi/khan · stress deu/vua/manh · pause ngan/vua/dai (lớp không ghi = vua / trong)
+    voice_options:
+      - {key: ongcu, label: "👴 Ông cụ từng trải", desc: "nam lớn tuổi, chậm rãi, trầm, hơi khàn, ngắt dài",
+         voice: "vi-VN-NamMinhNeural", pitch: "-10Hz", rate: "-12%",
+         tone: {speed: cham, depth: tram, rasp: hoi, pause: dai}}
+      - {key: cha, label: "👨 Người cha trầm ấm", desc: "nam trung niên, ấm, rõ, nhịp vừa",
+         voice: "vi-VN-NamMinhNeural", pitch: "-10Hz", rate: "-12%", tone: {depth: tram}}
+      - {key: demkhuya, label: "🎙 Phát thanh viên đêm khuya", desc: "nam, rất trầm, nhỏ nhẹ, đều, chậm",
+         voice: "vi-VN-NamMinhNeural", pitch: "-10Hz", rate: "-12%",
+         tone: {speed: cham, loud: nho, depth: sau, stress: deu, pause: dai}}
+      - {key: me, label: "👩 Người mẹ dịu dàng", desc: "nữ, nhẹ nhàng, thủ thỉ, chậm",
+         voice: "vi-VN-HoaiMyNeural", pitch: "-5Hz", rate: "-10%", tone: {speed: cham, loud: nho}}
+      - {key: ba, label: "👵 Bà kể chuyện", desc: "nữ lớn tuổi, trầm, hơi khàn, chậm, ngắt dài",
+         voice: "vi-VN-HoaiMyNeural", pitch: "-15Hz", rate: "-14%",
+         tone: {speed: cham, depth: tram, rasp: hoi, pause: dai}}
+      - {key: anh, label: "🧑 Người anh tâm tình", desc: "nam trẻ, to rõ, nhấn mạnh, ngắt gọn",
+         voice: "vi-VN-NamMinhNeural", pitch: "-4Hz", rate: "-8%", tone: {loud: lon, stress: manh, pause: ngan}}
     voices:                   # nút "🎙 Giọng khác" xoay vòng các giọng này
       - {label: "Nam trầm ấm", voice: "vi-VN-NamMinhNeural", pitch: "-10Hz", rate: "-12%"}
       - {label: "Nam sâu lắng, chậm rãi", voice: "vi-VN-NamMinhNeural", pitch: "-20Hz", rate: "-18%"}

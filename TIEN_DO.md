@@ -1,6 +1,6 @@
 # Tiến độ dự án — TikTok Content Agent
 
-_Cập nhật: 14/12/2026_
+_Cập nhật: 21/12/2026_
 
 ## 🔄 Lệnh cập nhật VPS (sao chép và dán vào Termius)
 
@@ -126,7 +126,19 @@ Xây agent tự động cho kênh TikTok ngách **tuổi thơ, kỷ niệm gia �
 - **`/kehoach` hỏi chọn nhân vật bằng ảnh trước:** chưa có ảnh nhân vật → bot hướng dẫn gửi ảnh (chú thích tên – vai) hoặc bấm "✨ Để AI tự tạo nhân vật"; đã có ảnh → lập kế hoạch với đúng các nhân vật đó
 - Đã kiểm thử trong Docker (căn thời gian, phụ đề, bản nghe thử, đổi nhạc/giọng, dùng lại giọng đã duyệt khi ghép) và thử edge-tts thật với giọng tiếng Việt
 
-### 📌 Tóm tắt thay đổi hôm nay (14/12/2026, tối) — Giọng mẫu: đọc bằng đúng giọng trong file mẫu
+### 📌 Tóm tắt thay đổi hôm nay (21/12/2026) — 🎛 Phương án giọng cho Lời răn dạy: 6 giọng, chỉnh từng lớp, nghe thử
+- **Yêu cầu của chủ kênh:** nhập mô tả giọng nhưng âm thanh gần như không đổi. Muốn có 5–6 phương án giọng, mỗi phương án chỉnh được tốc độ, độ lớn, độ trầm, độ khàn, nhấn giọng…; chọn xong vài lớp thì nghe thử để duyệt; vẫn chưa ưng mới tới mô tả bằng lời hoặc gửi file giọng mẫu.
+- **Nguyên nhân giọng "không đổi":** khuôn đọc tự kéo mọi giọng nam Nam Minh về cao độ 108 Hz và kéo mọi tốc độ về 4.2 âm tiết/giây, nên đổi cao độ / tốc độ (theo mô tả, theo 🎙 Giọng khác hay `/giongdoc`) bị khuôn **xoá mất**; mô tả không có Gemini chỉ đổi được đúng 2 thứ đó. Đã sửa: khuôn giữ cao độ và tốc độ bạn chọn (giọng mặc định lệch thì vẫn được kéo về khuôn).
+- **Đã làm (nhánh `feat/phuong-an-giong`):**
+  - Nút **🎛 Phương án giọng** ở bước giọng đọc (và trong `/giongdoc`): **bước 1** chọn 1 trong 6 phương án — 👴 Ông cụ từng trải, 👨 Người cha trầm ấm, 🎙 Phát thanh viên đêm khuya, 👩 Người mẹ dịu dàng, 👵 Bà kể chuyện, 🧑 Người anh tâm tình (+ các giọng mẫu đã có) → bot đọc thử ngay 2 câu đầu của video.
+  - **Bước 2** ngay trên tin nghe thử có 6 hàng lớp, ✅ là mức đang chọn: ⏩ tốc độ (chậm / vừa / nhanh) · 🔊 độ lớn (nhỏ nhẹ / vừa / to rõ) · 🎚 độ trầm (cao / vừa / trầm / rất trầm) · 🪵 độ khàn (trong / hơi khàn / khàn) · 💥 nhấn giọng (đều đều / vừa / nhấn mạnh) · ⏸ ngắt nghỉ (ngắn / vừa / dài). Bấm mức nào nút đổi ngay; chỉnh 2–3 lớp thì nút hiện **🔊 Nghe thử ngay (đã chỉnh N lớp)**.
+  - **Bước 3** 🔊 nghe lại → **✅ Dùng giọng này**: đọc lại lời video, giọng thành mặc định cho các video sau. **😕 Vẫn chưa ưng** → mới hiện 2 cách: mô tả bằng lời (trả lời tin) hoặc gửi file giọng mẫu.
+  - Mỗi lớp được áp chắc chắn lên tiếng (khuôn không xoá): tốc độ đổi nhịp mục tiêu, độ trầm dịch cao độ sau bước chỉnh của khuôn (giữ formant), độ lớn đổi âm lượng giọng (nhạc nền giữ nguyên mức), độ khàn thêm hơi thở + độ rè theo đúng tiếng nói (chỗ lặng vẫn lặng), nhấn giọng đổi độ mở và âm lượng vế đầu câu, ngắt nghỉ nhân mọi khoảng lặng. Áp cho cả giọng máy, giọng AI và giọng mẫu.
+  - **Mô tả bằng lời** giờ cũng đổi các lớp: lời ngắn (*trầm hơn nữa, khàn*, *chậm hơn, nhỏ nhẹ*) áp ngay, không tốn phí; mô tả dài → Claude chọn giọng gốc + mức từng lớp.
+  - Độ dài kịch bản và ước tính thời lượng tính theo lớp tốc độ / ngắt nghỉ của giọng đang dùng. 6 phương án nằm trong `config.yaml` → `topics.loiday.voice_options` (sửa được).
+- **Kiểm thử:** thêm `tests/test_phuong_an_giong.py` — đo trên chính file âm thanh: tốc độ ×0.85 / ×1.12, cao độ đúng số cung, -20 / -13 LUFS, khoảng lặng ×0.75 / ×1.4, độ khàn, nhấn giọng; giọng chọn -20Hz / chậm hơn 10% giờ nghe đúng như chọn; luồng Telegram đầy đủ. Các bộ test cũ vẫn đạt.
+
+### 📌 Tóm tắt thay đổi 14/12/2026 (tối) — Giọng mẫu: đọc bằng đúng giọng trong file mẫu
 - **Yêu cầu của chủ kênh:** giọng đọc theo khuôn vẫn chưa ưng; thêm phương án gửi **file giọng đọc mẫu**, hệ thống sao chép giọng đó cho video. Chủ kênh chọn **tự chạy trên VPS (miễn phí)**; giọng mẫu là của **người khác đã đồng ý**.
 - **Đã làm (PR #53):**
   - Mô hình **VieNeu-TTS v3 Turbo** (tiếng Việt, sao chép giọng từ vài giây mẫu; mã và mô hình Apache-2.0, được dùng cho nội dung thương mại), chạy CPU trong worker. Lần đầu tự tải mô hình vào `data/hf_cache` (còn nguyên khi dựng lại container).
@@ -524,16 +536,17 @@ Xây agent tự động cho kênh TikTok ngách **tuổi thơ, kỷ niệm gia �
 
 ## 📋 Các bước cần cấu hình tiếp
 
-1. **Cập nhật VPS** sau khi PR #51 và #53 merge (lệnh đầu file; lần này lâu hơn vì dựng lại worker) → `/trangthai` phải thấy **🔖 Phiên bản: 14/12/2026 · giọng mẫu cho Lời răn dạy (/giongmau)**. Kiểm tra `.env` trên VPS có `GEMINI_API_KEY` để dùng ảnh nền và giọng AI theo mô tả.
-2. `/giongmau` → gửi file giọng mẫu (người nói đã đồng ý) → **✅ Tôi xác nhận** → nghe thử; giọng mẫu thành giọng đọc mặc định chủ đề 3.
-3. `/giongdoc` → **🔊 Nghe thử khuôn đọc** → chỉnh độ dài ngắt (và cao độ / tốc độ nếu dùng giọng máy).
-4. `/font` → chọn font cho chữ đầu video, phụ đề, câu kết (xem ảnh minh hoạ).
-5. `/giong` → kiểm tra đang chọn **Khớp giọng nhân vật**.
-6. `/nhac` → có ít nhất 1 bài nhạc nền không bản quyền.
-7. `/doithu` → cập nhật kênh đối thủ nếu cần → **🔄 Lập kế hoạch mới** → duyệt.
-8. **Ảnh mẫu hiện đại:** `/nhanvat 2` → tạo ảnh từng người → gửi ảnh chú thích `2 Ông`, `2 Bà`…
-9. **Làm trọn 1 video mỗi chủ đề:** `/kichban 1` (ký ức) và `/kichban 2` (gia đình) → chọn số cảnh → duyệt kịch bản → duyệt nhạc → duyệt chữ → chọn tạo tay/tự động; `/kichban 3` → chọn thời lượng → duyệt kịch bản (hoặc ✍️ Tự nhập lời đọc → trả lời → tự chạy tiếp) → ảnh nền → chữ → giọng (thử ✍️ Mô tả giọng) → nhạc → video.
+1. **Cập nhật VPS** sau khi PR phương án giọng merge (lệnh đầu file; nếu chưa cập nhật bản giọng mẫu thì lần này lâu hơn vì dựng lại worker) → `/trangthai` phải thấy **🔖 Phiên bản: 21/12/2026 · phương án giọng cho Lời răn dạy (🎛 6 giọng + chỉnh lớp)**. Kiểm tra `.env` trên VPS có `GEMINI_API_KEY` để dùng ảnh nền và giọng AI theo mô tả.
+2. `/giongdoc` → **🎛 Phương án giọng** → nghe thử từng phương án, chỉnh 2–3 lớp → 🔊 nghe lại → **✅ Dùng giọng này**.
+3. `/giongmau` → gửi file giọng mẫu (người nói đã đồng ý) → **✅ Tôi xác nhận** → nghe thử; giọng mẫu thành giọng đọc mặc định chủ đề 3.
+4. `/giongdoc` → **🔊 Nghe thử khuôn đọc** → chỉnh độ dài ngắt (và cao độ / tốc độ nếu dùng giọng máy).
+5. `/font` → chọn font cho chữ đầu video, phụ đề, câu kết (xem ảnh minh hoạ).
+6. `/giong` → kiểm tra đang chọn **Khớp giọng nhân vật**.
+7. `/nhac` → có ít nhất 1 bài nhạc nền không bản quyền.
+8. `/doithu` → cập nhật kênh đối thủ nếu cần → **🔄 Lập kế hoạch mới** → duyệt.
+9. **Ảnh mẫu hiện đại:** `/nhanvat 2` → tạo ảnh từng người → gửi ảnh chú thích `2 Ông`, `2 Bà`…
+10. **Làm trọn 1 video mỗi chủ đề:** `/kichban 1` (ký ức) và `/kichban 2` (gia đình) → chọn số cảnh → duyệt kịch bản → duyệt nhạc → duyệt chữ → chọn tạo tay/tự động; `/kichban 3` → chọn thời lượng → duyệt kịch bản (hoặc ✍️ Tự nhập lời đọc → trả lời → tự chạy tiếp) → ảnh nền → chữ → giọng (thử ✍️ Mô tả giọng) → nhạc → video.
    - Tạo tay: ưu tiên **🎞 Kéo dài** → Đoạn 1 dán prompt đầy đủ (thêm ảnh nhân vật ở Ingredients), đoạn sau bấm Extend và dán prompt kéo dài → tải toàn bộ video → trả lời tin **📥 Gửi video kéo dài**.
-10. **Đánh giá video:** ảnh bìa có chữ thông điệp; nhạc liền từ đầu đến cuối; câu kết ở đoạn cuối; giọng mỗi nhân vật giữ nguyên qua các clip; nhân vật giống nhau → gửi nhận xét cho Claude.
-11. **TikTok:** trên video đã duyệt bấm **🔁 Đăng lại TikTok** → đọc trạng thái bot báo → sửa theo gợi ý (kết nối lại `/tiktok`, thêm tài khoản vào Sandbox, đăng/xoá bớt bản nháp).
-12. Huỷ hoặc gia hạn Contabo trước ngày hết kỳ 1 tháng.
+11. **Đánh giá video:** ảnh bìa có chữ thông điệp; nhạc liền từ đầu đến cuối; câu kết ở đoạn cuối; giọng mỗi nhân vật giữ nguyên qua các clip; nhân vật giống nhau → gửi nhận xét cho Claude.
+12. **TikTok:** trên video đã duyệt bấm **🔁 Đăng lại TikTok** → đọc trạng thái bot báo → sửa theo gợi ý (kết nối lại `/tiktok`, thêm tài khoản vào Sandbox, đăng/xoá bớt bản nháp).
+13. Huỷ hoặc gia hạn Contabo trước ngày hết kỳ 1 tháng.

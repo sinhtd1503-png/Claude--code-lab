@@ -117,16 +117,37 @@ def style_from_text(desc: str, current: dict) -> StylePick:
     return out
 
 
+_LV = {k: Literal[tuple(v["levels"])] for k, v in khuondoc.LAYERS.items()}  # type: ignore[valid-type]
+
+
+class ToneLevels(BaseModel):
+    """The tone layers of khuondoc.LAYERS: what the owner's words ask for; "vua" (vừa) when not mentioned."""
+    speed: _LV["speed"] = Field("vua", description="Tốc độ: cham (chậm) / vua / nhanh")  # type: ignore[valid-type]
+    loud: _LV["loud"] = Field("vua", description="Độ lớn: nho (nhỏ nhẹ, thủ thỉ) / vua / lon (to rõ)")  # type: ignore[valid-type]
+    depth: _LV["depth"] = Field("vua", description="Độ trầm: cao / vua / tram / sau (rất trầm)")  # type: ignore[valid-type]
+    rasp: _LV["rasp"] = Field("trong", description="Độ khàn: trong / hoi (hơi khàn) / khan")  # type: ignore[valid-type]
+    stress: _LV["stress"] = Field("vua", description="Nhấn giọng: deu (đều đều) / vua / manh (nhấn mạnh)")  # type: ignore[valid-type]
+    pause: _LV["pause"] = Field("vua", description="Ngắt nghỉ: ngan / vua / dai")  # type: ignore[valid-type]
+
+
+TONE_RULE = ("Ngoài giọng gốc, chọn mức cho từng lớp (tone) — các lớp này được áp chắc chắn lên giọng, nên hãy chọn đúng "
+             "điều mô tả yêu cầu: tuổi già / ông bà / từng trải → trầm hơn, hơi khàn, chậm, ngắt dài; thì thầm, thủ thỉ → "
+             "nhỏ nhẹ; hào hứng, mạnh mẽ → nhấn mạnh, to rõ; khàn, đục, ồm → khàn. Lớp mô tả không nhắc tới thì giữ mức "
+             "hiện tại.")
+
+
 class VoicePick(BaseModel):
     voice: Literal["vi-VN-NamMinhNeural", "vi-VN-HoaiMyNeural"] = Field(description="Giọng gốc: nam / nữ")
     pitch: int = Field(description="Cao độ, Hz, -60…+60 (âm = trầm)")
     rate: int = Field(description="Tốc độ, %, -40…+30 (âm = chậm)")
+    tone: ToneLevels = Field(default_factory=ToneLevels, description="Mức của từng lớp giọng")
     note_vi: str = Field(description="Đã chỉnh gì, 1 câu tiếng Việt")
 
 
 def voice_from_text(desc: str, current: dict) -> VoicePick:
     system = ("Bạn chỉnh giọng đọc TTS tiếng Việt (edge-tts) theo mô tả của chủ kênh: chọn giọng gốc nam/nữ, cao độ "
-              "(Hz) và tốc độ (%). Giọng đọc lời răn dạy nên trầm ấm, chậm rãi. Phần không nhắc tới thì giữ như hiện tại.")
+              "(Hz) và tốc độ (%). Giọng đọc lời răn dạy nên trầm ấm, chậm rãi. Phần không nhắc tới thì giữ như hiện tại. "
+              + TONE_RULE)
     user = f"Giọng hiện tại:\n{json.dumps(current, ensure_ascii=False)}\nMô tả:\n<desc>\n{desc}\n</desc>"
     out = _parse(system, user, VoicePick, effort="low", max_tokens=800)
     out.pitch, out.rate = max(-60, min(60, out.pitch)), max(-40, min(30, out.rate))
@@ -167,7 +188,7 @@ def voice_track(script: dict, voice: dict, workdir: Path, model: str = "gemini-2
     joined with the template's pauses, then polished (khuondoc.read) — for edge-tts, Gemini TTS and ElevenLabs.
     Without: engine "gemini" = a described voice (one call per line, so every subtitle is timed to its own
     sentence); otherwise edge-tts in one pass with word timings."""
-    if voice.get("engine") == "clone":  # giọng mẫu is only read phrase by phrase
+    if voice.get("engine") == "clone" or voice.get("tone"):  # giọng mẫu / tone layers: only the template reader
         return khuondoc.read(khuondoc.reading_lines(script), voice, workdir, style or {}, tweaks, model=model)
     if style is not None and khuondoc.settings(style).get("enabled", True):
         return khuondoc.read(khuondoc.reading_lines(script), voice, workdir, style, tweaks, model=model)
@@ -202,13 +223,14 @@ class GeminiVoicePick(BaseModel):
     style_en: str = Field(description="TIẾNG ANH, 1–2 câu: chỉ dẫn cách đọc cho TTS (tuổi, chất giọng, cảm xúc, nhịp, "
                                       "khoảng nghỉ, giọng miền Bắc Việt Nam), vd 'Read in Vietnamese with a Northern "
                                       "accent, like a wise elderly man, deep warm voice, slow, gentle pauses'")
+    tone: ToneLevels = Field(default_factory=ToneLevels, description="Mức của từng lớp giọng")
     note_vi: str = Field(description="Đã chọn giọng thế nào, 1 câu tiếng Việt")
 
 
 def design_voice(desc: str, current: dict) -> GeminiVoicePick:
     system = ("Bạn thiết kế giọng đọc cho video TikTok tiếng Việt bằng Gemini TTS: chọn MỘT giọng gốc trong danh mục và "
               "viết chỉ dẫn cách đọc bằng tiếng Anh theo đúng mô tả của chủ kênh. Luôn yêu cầu đọc tiếng Việt giọng "
-              "miền Bắc trừ khi chủ kênh muốn khác.")
+              "miền Bắc trừ khi chủ kênh muốn khác. " + TONE_RULE)
     user = (f"Danh mục giọng: {json.dumps(GEMINI_VOICES, ensure_ascii=False)}\nGiọng hiện tại: "
             f"{json.dumps(current, ensure_ascii=False)}\nMô tả của chủ kênh:\n<desc>\n{desc}\n</desc>")
     return _parse(system, user, GeminiVoicePick, effort="low", max_tokens=800)
