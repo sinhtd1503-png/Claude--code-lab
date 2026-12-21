@@ -78,6 +78,7 @@ ask TIKTOK_CLIENT_KEY  "TikTok Client Key" optional
 ask TIKTOK_CLIENT_SECRET "TikTok Client Secret" optional
 ask PIXABAY_API_KEY    "Pixabay API key (video dự phòng)" optional
 ask GEMINI_API_KEY     "Gemini API key (tự tạo clip AI, trả phí, luôn hỏi duyệt ngân sách)" optional
+ask GOOGLE_TTS_API_KEY "Google Cloud Text-to-Speech API key (giọng đọc Lời răn dạy, xem HUONG_DAN.md)" optional
 ask GOOGLE_CLIENT_ID   "Google OAuth Client ID (lưu kịch bản lên Drive)" optional
 ask GOOGLE_CLIENT_SECRET "Google OAuth Client Secret" optional
 
