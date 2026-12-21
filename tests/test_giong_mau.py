@@ -275,6 +275,27 @@ def test_delete_and_missing_model():
         voiceclone.available = orig
 
 
+def test_tokenizers_has_encode():
+    """vieneu 3.9 needs tokenizers>=0.20 with no upper bound; tokenizers 1.0 removed Tokenizer.encode and the sample
+    voice failed with "'tokenizers.Tokenizer' object has no attribute 'encode'". Checked on the real packages in a
+    separate process (this file replaces vieneu with a fake)."""
+    req = (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines()
+    i = next(k for k, ln in enumerate(req) if ln.startswith("vieneu"))
+    check(req[i + 1].split("#")[0].strip() == "tokenizers>=0.20,<1",
+          "requirements.txt: tokenizers>=0.20,<1 ngay dưới vieneu")
+    code = ("import importlib.util, sys\n"
+            "if importlib.util.find_spec('vieneu') is None: print('skip'); sys.exit()\n"
+            "import tokenizers, vieneu\n"
+            "print(tokenizers.__version__, hasattr(tokenizers.Tokenizer, 'encode'))")
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=300)
+    got = (out.stdout.strip().splitlines() or [""])[-1]
+    if got == "skip":
+        print("  ⏭ máy này chưa cài vieneu: bỏ qua kiểm tra import thật (chạy trong Docker để kiểm)")
+        return
+    check(out.returncode == 0 and got.endswith("True"),
+          f"import vieneu + tokenizers thật: Tokenizer.encode còn ({got or out.stderr.strip()[-200:]})")
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):
