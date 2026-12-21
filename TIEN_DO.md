@@ -1,6 +1,6 @@
 # Tiến độ dự án — TikTok Content Agent
 
-_Cập nhật: 21/12/2026 (tối)_
+_Cập nhật: 22/12/2026_
 
 ## 🔄 Lệnh cập nhật VPS (sao chép và dán vào Termius)
 
@@ -126,14 +126,25 @@ Xây agent tự động cho kênh TikTok ngách **tuổi thơ, kỷ niệm gia �
 - **`/kehoach` hỏi chọn nhân vật bằng ảnh trước:** chưa có ảnh nhân vật → bot hướng dẫn gửi ảnh (chú thích tên – vai) hoặc bấm "✨ Để AI tự tạo nhân vật"; đã có ảnh → lập kế hoạch với đúng các nhân vật đó
 - Đã kiểm thử trong Docker (căn thời gian, phụ đề, bản nghe thử, đổi nhạc/giọng, dùng lại giọng đã duyệt khi ghép) và thử edge-tts thật với giọng tiếng Việt
 
-### 📌 Sửa lỗi giọng mẫu: "'tokenizers.Tokenizer' object has no attribute 'encode'"
+### 📌 Trạng thái cuối ngày 22/12/2026
+- **Thay đổi trong ngày:** chỉ có **PR #59 — sửa lỗi giọng mẫu** `'tokenizers.Tokenizer' object has no attribute 'encode'` (chặn `tokenizers<1`, xem mục ngay dưới), đã merge vào `main`. PR #57 (giọng Google) và #56 (TIEN_DO 21/12) đã merge từ 21/12; không còn PR nào mở.
+- **Đang chờ chủ kênh (chặn việc thử giọng Google):**
+  1. Tạo khoá Google Text-to-Speech theo `HUONG_DAN.md` mục **3.4** (tạo dự án → bật thanh toán → bật Cloud Text-to-Speech API → tạo khoá, giới hạn cho Text-to-Speech; nên đặt cảnh báo ngân sách 1 USD).
+  2. Cập nhật VPS bằng lệnh đầu file, dán khoá khi được hỏi *Google Cloud Text-to-Speech API key* → `/trangthai` thấy **🔖 Phiên bản: 21/12/2026 · Lời răn dạy đọc bằng giọng Google Chirp 3 HD; 🧭 tiến độ 7 bước sau mỗi lần duyệt**.
+  3. `/giongdoc` → dòng *☁️ Google TTS tháng này* hết cảnh báo thiếu khoá → **🔊 Nghe thử khuôn đọc** → **🎛 Phương án giọng** nghe 6 giọng.
+  4. Lần cập nhật này cũng dựng lại worker với tokenizers 0.23.3 → thử lại `/giongmau` (gửi file mẫu → ✅ Tôi xác nhận → nghe thử), báo lại nếu vẫn lỗi.
+- **Chưa có khoá thì chủ đề 3 không đọc được** (bot báo thiếu khoá kèm 🔄 Thử lại, không đọc bằng Microsoft thay). Chủ đề 1, 2 không ảnh hưởng.
+- **Cần phản hồi sau khi nghe thật:** giọng Google đọc tiếng Việt có chuẩn không; mức trầm / khàn / nhấn có đủ rõ; Google hoặc giọng mẫu có báo lỗi gì (chép nguyên tin lỗi gửi Claude); bảng 🧭 tiến độ có đúng sau mỗi lần duyệt khi làm trọn 1 video `/kichban 3`.
+- **Việc kỹ thuật có thể làm tiếp** (chờ chủ kênh chọn): karaoke từng chữ cho phụ đề chủ đề 3; thử giọng mẫu `/giongmau` với mô hình thật trên VPS; đưa chủ đề 1, 2 sang Google nếu giọng Google nghe ổn.
+
+### 📌 Sửa lỗi 22/12/2026 — giọng mẫu: "'tokenizers.Tokenizer' object has no attribute 'encode'"
 - **Lỗi:** giọng mẫu (`/giongmau`, VieNeu-TTS) báo `'tokenizers.Tokenizer' object has no attribute 'encode'`.
 - **Nguyên nhân:** `vieneu` 3.9 yêu cầu `tokenizers>=0.20` nhưng không chặn trên, nên lần dựng image mới kéo **tokenizers 1.0.0** — bản này đã bỏ `Tokenizer.encode` (0.23.3 vẫn có). Đã tái hiện: image dựng 21/12 có tokenizers 1.0.0, `encode` không còn.
-- **Đã sửa (nhánh `fix/tokenizers-pin`):** thêm `tokenizers>=0.20,<1` ngay dưới `vieneu` trong `requirements.txt`. Image dựng lại có tokenizers 0.23.3, `Tokenizer.encode` có.
+- **Đã sửa (PR #59):** thêm `tokenizers>=0.20,<1` ngay dưới `vieneu` trong `requirements.txt`. Image dựng lại có tokenizers 0.23.3, `Tokenizer.encode` có.
 - **Kiểm thử:** thêm `test_tokenizers_has_encode` vào `tests/test_giong_mau.py`: kiểm dòng chặn phiên bản trong `requirements.txt` và import `vieneu` + `tokenizers` thật (tiến trình riêng) để kiểm `hasattr(tokenizers.Tokenizer, "encode")`. Trong Docker: 31 kiểm tra đạt; chạy với image cũ (tokenizers 1.0.0) thì test báo lỗi đúng như mong đợi. Máy chưa cài vieneu thì bỏ qua phần import thật.
-- **Cần làm:** sau khi merge, chạy lệnh cập nhật VPS ở đầu file (worker được dựng lại với tokenizers 0.23.3) rồi thử lại `/giongmau` → gửi file mẫu → ✅ Tôi xác nhận → nghe thử.
+- **Cần làm:** chạy lệnh cập nhật VPS ở đầu file (worker được dựng lại với tokenizers 0.23.3) rồi thử lại `/giongmau` → gửi file mẫu → ✅ Tôi xác nhận → nghe thử.
 
-### 📌 Tóm tắt thay đổi hôm nay (21/12/2026, tối) — Lời răn dạy đọc bằng giọng Google Chirp 3 HD; 🧭 tiến độ 7 bước
+### 📌 Tóm tắt thay đổi 21/12/2026 (tối) — Lời răn dạy đọc bằng giọng Google Chirp 3 HD; 🧭 tiến độ 7 bước
 - **Yêu cầu:** chủ đề 3 thôi dùng giọng AI Microsoft, chuyển sang Google Cloud; các phương án giọng theo Google; sau khi duyệt giọng hiện các bước tiếp theo, bước nào xong, bước nào còn phải làm.
 - **Đã chọn:** giọng **Chirp 3 HD** (giọng Google tự nhiên nhất, $30/1 triệu ký tự, **1 triệu ký tự/tháng miễn phí** ≈ 1.000 video 60 giây); **chỉ chủ đề 3** (chủ đề 1, 2 vẫn edge-tts); **chỉ Google** — lỗi thì báo + 🔄 Thử lại, không tự quay về Microsoft; xác thực bằng **khoá API** `GOOGLE_TTS_API_KEY`.
 - **Đã làm (PR #57):**
@@ -569,9 +580,9 @@ Xây agent tự động cho kênh TikTok ngách **tuổi thơ, kỷ niệm gia �
 6. **Prompt rất dài** được chia thành nhiều phần; chủ kênh phải chép lần lượt và dán nối tiếp vào cùng một ô prompt trong Flow.
 7. **Chủ đề 3 – giới hạn đã biết:**
    - Chưa có `GEMINI_API_KEY` thì ảnh nền lấy từ Pixabay (ảnh chụp, không cùng phong cách anime).
-   - Giọng Gemini TTS đọc từng câu riêng nên ngữ điệu giữa các câu có thể hơi khác. Model `gemini-2.5-flash-preview-tts` là bản preview, Google có thể đổi tên.
+   - Giọng đọc là Google Chirp 3 HD (từ 21/12): chưa thử với khoá thật; Chirp 3 HD không có nút cao độ (bot chỉnh sau khi đọc). Giọng Gemini TTS chỉ còn dùng nếu đã chọn từ trước.
    - Nhạc theo mô tả chỉ chọn trong thư viện nhạc đã gửi, không tự sáng tác.
-   - Chưa thử với ảnh, giọng Gemini thật trên VPS.
+   - Chưa thử với ảnh Gemini và giọng Google thật trên VPS.
 8. **edge-tts lỗi theo đợt** (chủ đề 1, 2) — đã có thử lại + nút 🔄 Thử lại trên Telegram.
    **Giọng Google (chủ đề 3):** chưa thử với khoá thật. Chirp 3 HD không có nút cao độ (bot chỉnh sau khi đọc) và có thể không nhận `speakingRate` cho mọi giọng (bot tự bỏ, khuôn canh tốc độ). Vượt 1 triệu ký tự/tháng thì Google tính phí trực tiếp vào thẻ, không qua duyệt ngân sách của bot — xem số ký tự trong `/giongdoc` và đặt cảnh báo ngân sách trên Google Cloud.
 9. **Hạn chế đã biết:**
