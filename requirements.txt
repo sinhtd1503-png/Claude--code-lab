@@ -11,3 +11,4 @@ uvicorn>=0.30
 numpy>=1.26
 # giọng mẫu (sao chép giọng) cho chủ đề 3: VieNeu-TTS v3 Turbo, chạy CPU bằng ONNX (Apache-2.0)
 vieneu>=3.8,<4
+tokenizers>=0.20,<1  # vieneu 3.9 không chặn trên; tokenizers 1.0 bỏ Tokenizer.encode → lỗi giọng mẫu
