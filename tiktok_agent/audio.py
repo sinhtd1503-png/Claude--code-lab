@@ -14,13 +14,12 @@ import logging
 import math
 import re
 import subprocess
-import time
 import unicodedata
 from pathlib import Path
 
 import edge_tts
 
-from .video import TTS_BACKOFF_SEC, _duration, _run
+from .video import _duration, _run, tts_retry
 
 log = logging.getLogger(__name__)
 
@@ -48,18 +47,14 @@ async def _stream(text: str, voice: str, rate: str, out: Path, pitch: str = "+0H
 
 
 def _tts_words(text: str, voice: str, rate: str, out: Path, pitch: str = "+0Hz") -> list[dict]:
-    for attempt in range(len(TTS_BACKOFF_SEC) + 1):
-        try:
-            words = asyncio.run(_stream(text, voice, rate, out, pitch))
-            if out.stat().st_size == 0:
-                raise edge_tts.exceptions.NoAudioReceived("empty audio")
-            return words
-        except edge_tts.exceptions.EdgeTTSException as e:
-            if attempt == len(TTS_BACKOFF_SEC):
-                raise
-            log.warning("TTS attempt %d failed (%s), retrying in %ss…", attempt + 1, e, TTS_BACKOFF_SEC[attempt])
-            time.sleep(TTS_BACKOFF_SEC[attempt])
-    raise AssertionError("unreachable")
+    """One edge-tts request with word timings; Microsoft's transient failures are retried (video.tts_retry) and
+    end in TTSUnavailable."""
+    def call():
+        words = asyncio.run(_stream(text, voice, rate, out, pitch))
+        if out.stat().st_size == 0:
+            raise edge_tts.exceptions.NoAudioReceived("empty audio")
+        return words
+    return tts_retry(call, "edge-tts")
 
 
 def _assign(words: list[dict], narrations: list[str]) -> list[int]:

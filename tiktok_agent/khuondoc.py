@@ -16,18 +16,20 @@ How a reading is made:
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import logging
 import math
 import re
 import subprocess
+import time
 import wave
 from pathlib import Path
 from typing import Callable
 
 import numpy as np
 
-from .video import _duration, _run
+from .video import TTSUnavailable, _duration, _run
 
 log = logging.getLogger(__name__)
 
@@ -36,6 +38,9 @@ OUT_SR = 48000
 PAD = 0.04          # kept around each phrase's first/last word (breath of the consonants); counted inside the pause
 FADE = 0.008
 MAX_CUE_WORDS = 8
+EDGE_GAP = 0.3      # seconds between two edge-tts requests (Microsoft drops bursts of requests)
+CACHE_KEEP = 400    # shared cache (samples, previews): newest files kept
+_sleep = time.sleep  # tests replace it
 
 DEFAULTS: dict = {
     "enabled": True,
@@ -54,7 +59,10 @@ DEFAULTS: dict = {
     # edge-tts: pitch = the chosen voice's pitch (default -10Hz); rates below are for the default voice, a voice
     # picked slower/faster than `voice_rate_ref_pct` (the default voice's own rate) moves both by the difference
     "edge": {"voice": "vi-VN-NamMinhNeural", "pitch_hz": -10, "intro_rate_pct": -25, "rate_pct": -15,
-             "head_pitch_up_hz": 8, "voice_rate_ref_pct": None},
+             "head_pitch_up_hz": 8, "voice_rate_ref_pct": None,
+             # "sentence": one edge-tts request per sentence, cut into phrases at the word boundaries (2–3× fewer
+             # requests; the opening phrase is raised afterwards); "phrase": one request per phrase
+             "request": "sentence"},
     "timbre": "trầm ấm, sát micro",
     "loudness_lufs": -16.0, "lra": 3.0, "true_peak": -1.5,
     "music_below_voice_db": 15,      # music bed 14–16 dB under the voice (ducking as usual)
@@ -409,15 +417,132 @@ def _speech_words(x: np.ndarray, text: str) -> list[dict]:
     return out
 
 
-# ---------------------------------------------------------------- the whole reading
+# ---------------------------------------------------------------- requests, cache
 
 Synth = Callable[[dict, Path], tuple[Path, list[dict]]]
 
 
+def _requests(phrases: list[dict], engine: str, s: dict) -> list[dict]:
+    """What to ask the TTS for: {"ks": phrase indexes, "ph": the request (text, rate, pitch, intro, head)}.
+    edge-tts in "sentence" mode: one request per sentence, its phrases joined with commas (a breath where we cut),
+    at the pitch of the sentence's other phrases; else one request per phrase."""
+    if engine != "edge" or s["edge"].get("request", "sentence") != "sentence":
+        return [{"ks": [k], "ph": ph} for k, ph in enumerate(phrases)]
+    out: list[dict] = []
+    for k, ph in enumerate(phrases):
+        if out and phrases[out[-1]["ks"][-1]]["sentence"] == ph["sentence"]:
+            out[-1]["ks"].append(k)
+        else:
+            out.append({"ks": [k]})
+    for u in out:
+        ps = [phrases[k] for k in u["ks"]]
+        text = " ".join(p["text"].strip() if re.search(r"[,;:.!?…]$", p["text"].strip()) or i == len(ps) - 1
+                        else p["text"].strip() + "," for i, p in enumerate(ps))
+        body = [p for p in ps if not p["head"]] or ps
+        u["ph"] = {**ps[0], "text": text, "head": False, "pitch": body[0]["pitch"], "index": 0}
+    return out
+
+
+class _Cache:
+    """One file per TTS request (audio + word timings), named by a hash of everything that changes the sound."""
+
+    def __init__(self, root: Path, engine: str, voice: dict):
+        self.root, self.engine, self.used = root, engine, set()
+        self.voice = {k: v for k, v in voice.items() if k not in ("tone", "option", "pauses")}
+        root.mkdir(parents=True, exist_ok=True)
+
+    def key(self, ph: dict, extra: str = "") -> str:
+        req = [self.engine, self.voice, _tts_text(ph["text"]), ph.get("rate"), ph.get("pitch"), extra]
+        return hashlib.sha1(json.dumps(req, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:24]
+
+    def get(self, key: str) -> tuple[np.ndarray, list[dict]] | None:
+        j = self.root / f"{key}.json"
+        a = next((f for f in self.root.glob(f"{key}.*") if f.suffix != ".json"), None)
+        if a is None or not j.is_file():
+            return None
+        try:
+            x, words = _decode(a), json.loads(j.read_text(encoding="utf-8"))
+        except Exception:  # a broken file: ask again
+            return None
+        self.used.add(key)
+        return x, words
+
+    def put(self, key: str, src: Path, words: list[dict]) -> None:
+        """The TTS's own file (mp3 / wav) is kept as it came: decoded later, it is exactly the same audio."""
+        src.replace(self.root / f"{key}{src.suffix or '.mp3'}")
+        (self.root / f"{key}.json").write_text(json.dumps(words, ensure_ascii=False), encoding="utf-8")
+        self.used.add(key)
+
+    def finish(self, prune: bool) -> None:
+        """prune: drop the requests this reading did not use (old text, old voice); else keep the newest files."""
+        files = sorted(self.root.glob("*.*"), key=lambda f: f.stat().st_mtime, reverse=True)
+        for i, f in enumerate(files):
+            if (prune and f.stem not in self.used) or (not prune and i >= CACHE_KEEP and f.stem not in self.used):
+                f.unlink(missing_ok=True)
+
+
+def _cut(x: np.ndarray, words: list[dict], texts: list[str]) -> list[tuple[np.ndarray, list[dict]]] | None:
+    """A sentence read in one request → its phrases: words assigned by their letters, cut half-way between the last
+    word of a phrase and the first of the next. None when a phrase got no word (then it is read on its own)."""
+    from .audio import _assign
+    if not words:
+        return None
+    owner = _assign(words, [clean(t) for t in texts])
+    groups = [[w for w, o in zip(words, owner) if o == i] for i in range(len(texts))]
+    if any(not g for g in groups):
+        return None
+    out, start = [], 0.0
+    for i, g in enumerate(groups):
+        end = x.size / SR if i == len(groups) - 1 else (g[-1]["end"] + groups[i + 1][0]["start"]) / 2
+        a, b = int(start * SR), int(end * SR)
+        out.append((x[a:b].copy(), [{**w, "start": w["start"] - start, "end": w["end"] - start} for w in g]))
+        start = end
+    return out
+
+
+def _read_unit(unit: dict, phrases: list[dict], synth: Synth, store: _Cache, workdir: Path, engine: str, s: dict,
+               calls: dict) -> dict[int, tuple[np.ndarray, list[dict]]]:
+    """One request (from the cache when it was read before) → {phrase index: (audio, words)}."""
+    ph = unit["ph"]
+    extra = gemini_style({}, s, ph) if engine == "gemini" else ""
+    key = store.key(ph, extra)
+    got = store.get(key)
+    if got is None:
+        if calls["net"] and engine == "edge" and EDGE_GAP:
+            _sleep(EDGE_GAP)
+        calls["net"] += 1
+        f, words = synth(ph, workdir / f"kd_{unit['ks'][0]}.mp3")
+        x = _decode(Path(f))
+        store.put(key, Path(f), words)
+        got = (x, words)
+    x, words = got
+    if len(unit["ks"]) == 1:
+        return {unit["ks"][0]: (x, words)}
+    pieces = _cut(x, words, [phrases[k]["text"] for k in unit["ks"]])
+    if pieces is None:  # the words did not line up: read these phrases one by one
+        out = {}
+        for k in unit["ks"]:
+            out.update(_read_unit({"ks": [k], "ph": phrases[k]}, phrases, synth, store, workdir, engine, s, calls))
+        return out
+    out = {}
+    up = int(s["edge"]["head_pitch_up_hz"])
+    for k, (seg, ws) in zip(unit["ks"], pieces):
+        if phrases[k]["head"] and up:  # the opening phrase higher, like the phrase-by-phrase reading (+N Hz)
+            base = max(60.0, float(s["pitch_hz_median"]) + ph["pitch"] - int(s["edge"]["pitch_hz"]))
+            seg = _pitch(seg, 12 * math.log2((base + up) / base))
+        out[k] = (seg, ws)
+    return out
+
+
+# ---------------------------------------------------------------- the whole reading
+
+
 def read(lines: list[str], voice: dict, workdir: Path, style: dict | None = None, tweaks: dict | None = None,
-         synth: Synth | None = None, model: str = "gemini-2.5-flash-preview-tts") -> dict:
+         synth: Synth | None = None, model: str = "gemini-2.5-flash-preview-tts", cache: Path | None = None) -> dict:
     """Read `lines` with the template → meta {"file", "path", "duration", "scenes", "cues", "words", "phrases",
-    "report"} (same shape as audio.narration_track, plus word timings and a report)."""
+    "report"} (same shape as audio.narration_track, plus word timings and a report).
+    `cache`: where the TTS requests are kept (default: workdir/tts_cache, pruned to this reading; a shared folder is
+    capped at CACHE_KEEP files). edge-tts still failing after its backoff → TTSUnavailable(done, total phrases)."""
     s = settings(style, tweaks, voice.get("tone"))
     workdir.mkdir(parents=True, exist_ok=True)
     engine = voice.get("engine") or "edge"
@@ -428,12 +553,23 @@ def read(lines: list[str], voice: dict, workdir: Path, style: dict | None = None
     if not phrases:
         raise ValueError("Không có lời đọc")
     synth = synth or _default_synth(engine, voice, s, model)
-    # 1) read every phrase, keep just the spoken part (+PAD), with its words relative to the kept audio
+    # 1) read every phrase (edge-tts: a whole sentence per request, cut at its word boundaries), keep just the
+    # spoken part (+PAD), with its words relative to the kept audio. Every request is cached, so a reading that
+    # failed half-way (edge-tts down for a while) only asks for what is missing next time.
+    store = _Cache(cache or workdir / "tts_cache", engine, voice)
+    raws: dict[int, tuple[np.ndarray, list[dict]]] = {}
+    calls = {"net": 0}
+    for unit in _requests(phrases, engine, s):
+        try:
+            got = _read_unit(unit, phrases, synth, store, workdir, engine, s, calls)
+        except TTSUnavailable as e:
+            done = sum(1 for k in range(len(phrases)) if k in raws)
+            raise TTSUnavailable(e.cause, done, len(phrases)) from e
+        raws.update(got)
+    store.finish(prune=cache is None)
     parts = []
     for k, ph in enumerate(phrases):
-        f, words = synth(ph, workdir / f"kd_{k}.mp3")
-        x = _decode(Path(f))
-        Path(f).unlink(missing_ok=True)
+        x, words = raws[k]
         on, off = _audible(x)
         if words:  # keep the spoken words + PAD, and never cut sound the word timings missed (a consonant's decay)
             a = max(0.0, min(words[0]["start"] - PAD, on - 0.01))

@@ -19,13 +19,12 @@ import json
 import logging
 import re
 import subprocess
-import time
 from pathlib import Path
 
 import edge_tts
 
 from . import audio
-from .video import FPS, H, TTS_BACKOFF_SEC, W, _duration, _run, _srt_time, fetch_clip, final_mix, make_outro
+from .video import FPS, H, W, _duration, tts_retry, _run, _srt_time, fetch_clip, final_mix, make_outro
 
 log = logging.getLogger(__name__)
 
@@ -168,16 +167,10 @@ async def _tts_v(text: str, spec: dict, out: Path) -> None:
 
 
 def _tts_spec(text: str, spec: dict, out: Path) -> float:
-    for attempt in range(len(TTS_BACKOFF_SEC) + 1):
-        try:
-            asyncio.run(_tts_v(text, spec, out))
-            return _duration(out)
-        except edge_tts.exceptions.EdgeTTSException as e:
-            if attempt == len(TTS_BACKOFF_SEC):
-                raise
-            log.warning("TTS attempt %d failed (%s), retrying in %ss…", attempt + 1, e, TTS_BACKOFF_SEC[attempt])
-            time.sleep(TTS_BACKOFF_SEC[attempt])
-    raise AssertionError("unreachable")
+    def call():
+        asyncio.run(_tts_v(text, spec, out))
+        return _duration(out)
+    return tts_retry(call)
 
 
 def place_lines(durs: list[float], dur: float) -> tuple[list[tuple[float, float]], float]:

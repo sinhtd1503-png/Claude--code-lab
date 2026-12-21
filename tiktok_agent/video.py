@@ -11,6 +11,7 @@ import subprocess
 import time
 from pathlib import Path
 
+import aiohttp
 import edge_tts
 import httpx
 
@@ -63,21 +64,41 @@ async def _tts(text: str, voice: str, rate: str, out: Path) -> None:
     await edge_tts.Communicate(text, voice, rate=rate).save(str(out))
 
 
-# edge-tts fails in bursts ("No audio was received") that can last ~20s; back off long enough to outlast them.
-TTS_BACKOFF_SEC = (2, 4, 8, 15, 25, 40)
+# edge-tts fails in bursts on Microsoft's side (websocket closed with 1006 before any audio —
+# ConnectionClosedBeforeAudio —, "No audio was received"), sometimes for minutes: back off long enough to outlast
+# most of them (≈ 4 minutes in all), then give up with TTSUnavailable so the bot can offer a retry instead of an error.
+TTS_BACKOFF_SEC = (3, 10, 30, 60, 120)
+TTS_TRANSIENT = (edge_tts.exceptions.EdgeTTSException, aiohttp.ClientError, asyncio.TimeoutError, ConnectionError)
+_sleep = time.sleep  # tests replace it
+
+
+class TTSUnavailable(RuntimeError):
+    """edge-tts still failing after every backoff. `done` / `total`: phrases already read (kept) / to read."""
+
+    def __init__(self, cause: BaseException | str, done: int = 0, total: int = 0):
+        super().__init__(f"edge-tts không phản hồi: {cause}")
+        self.cause, self.done, self.total = cause, done, total
+
+
+def tts_retry(call, what: str = "TTS"):
+    """Run `call()` (one edge-tts request), backing off on Microsoft's transient failures."""
+    for attempt in range(len(TTS_BACKOFF_SEC) + 1):
+        try:
+            return call()
+        except TTS_TRANSIENT as e:
+            if attempt == len(TTS_BACKOFF_SEC):
+                raise TTSUnavailable(e) from e
+            log.warning("%s lần %d lỗi (%s: %s), thử lại sau %ss…", what, attempt + 1, type(e).__name__, e,
+                        TTS_BACKOFF_SEC[attempt])
+            _sleep(TTS_BACKOFF_SEC[attempt])
+    raise AssertionError("unreachable")
 
 
 def synthesize(text: str, voice: str, rate: str, out: Path) -> float:
-    for attempt in range(len(TTS_BACKOFF_SEC) + 1):
-        try:
-            asyncio.run(_tts(text, voice, rate, out))
-            return _duration(out)
-        except edge_tts.exceptions.EdgeTTSException as e:
-            if attempt == len(TTS_BACKOFF_SEC):
-                raise
-            log.warning("TTS attempt %d failed (%s), retrying in %ss…", attempt + 1, e, TTS_BACKOFF_SEC[attempt])
-            time.sleep(TTS_BACKOFF_SEC[attempt])
-    raise AssertionError("unreachable")
+    def call():
+        asyncio.run(_tts(text, voice, rate, out))
+        return _duration(out)
+    return tts_retry(call)
 
 
 # ---------- Pixabay ----------

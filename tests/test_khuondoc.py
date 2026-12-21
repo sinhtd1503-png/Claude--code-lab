@@ -95,6 +95,7 @@ def fake_gemini(text: str, voice: dict, out: Path, model: str) -> float:
 
 
 khuondoc.edge_phrase = fake_edge
+khuondoc._sleep = lambda sec: None  # the 0.3 s gap between edge-tts requests (checked in test_edge_tung_dot)
 wisdom.gemini_tts = fake_gemini
 
 
@@ -192,8 +193,9 @@ def test_reading_edge_6_sentences():
     meta = khuondoc.read(SCRIPT6, voice, TMP / "edge", {})
     out = Path(meta["path"])
     ph = khuondoc.plan(SCRIPT6, s, voice)
-    check(len(CALLS) == len(ph) and all("|" not in c["text"] for c in CALLS), f"đọc TỪNG VẾ riêng ({len(ph)} lần)")
-    check(all(c["text"].endswith(".") for c in CALLS), "mỗi vế kết bằng dấu chấm để cuối vế hạ giọng")
+    check(len(CALLS) == len(SCRIPT6) and all("|" not in c["text"] for c in CALLS),
+          f"mỗi câu 1 lần gọi edge-tts ({len(CALLS)} lần cho {len(ph)} vế), cắt vế theo WordBoundary")
+    check(all(c["text"].endswith(".") for c in CALLS), "mỗi câu kết bằng dấu chấm để cuối câu hạ giọng")
     # 1) duration / pace
     exp = khuondoc.expected_duration(ph, s)
     dur = meta["duration"]
@@ -264,7 +266,8 @@ def test_voice_track_switch():
     CALLS.clear()
     meta = wisdom.voice_track(sc, {"voice": "vi-VN-NamMinhNeural", "pitch": "-10Hz", "rate": "-12%"}, TMP / "vt",
                               style={})
-    check(meta.get("style") == "khuon_doc" and len(CALLS) == 6, "wisdom.voice_track dùng khuôn đọc khi bật")
+    check(meta.get("style") == "khuon_doc" and len(CALLS) == 2 and len(meta["phrases"]) == 6,
+          "wisdom.voice_track dùng khuôn đọc khi bật (2 câu → 2 lần gọi, 6 vế)")
     check(khuondoc.reading_lines(sc)[0] == SCRIPT6[0], "bước đọc dùng doc_phrases (có dấu |)")
 
 
@@ -327,7 +330,7 @@ def test_prompt_and_worker():
     a = res["messages"][0]
     check(a["method"] == "sendAudio" and (data / a["file"]).is_file() and "kd:0" in a["payload"]["reply_markup"],
           "đọc 2 câu mẫu → gửi bản nghe thử kèm nút chỉnh")
-    check(len({c["text"] for c in CALLS}) >= 4, "câu mẫu cũng đọc từng vế")
+    check(len(CALLS) == 2 and "|" not in CALLS[0]["text"], "câu mẫu: mỗi câu 1 lần gọi, rồi cắt từng vế")
     W.khuon_cmd("/giongdoc macdinh")
     check(W.wtweaks() == {}, "/giongdoc macdinh về mặc định")
     # the narration cache follows the template

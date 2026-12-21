@@ -179,14 +179,26 @@ def test_rasp():
           f"🪵 độ khàn nghe rõ: hơi thở/tiếng rè ≥ 1.2 kHz {BASE['hf']:.4f} → {hf['hoi']:.4f} → {hf['khan']:.4f}")
 
 
+def head_f0(meta: dict) -> tuple[float, float]:
+    """Median pitch of the opening phrases of the sentences and of the phrases right after them."""
+    ph, hs, bs = meta["phrases"], [], []
+    for k in range(len(ph) - 1):
+        if ph[k + 1]["sentence"] == ph[k]["sentence"] and (k == 0 or ph[k - 1]["sentence"] != ph[k]["sentence"]):
+            for j, out in ((k, hs), (k + 1, bs)):
+                ws = [w for w in meta["words"] if w["phrase"] == j]
+                out.append(voicematch.measure(Path(meta["path"]), ws[0]["start"], ws[-1]["end"])["f0"])
+    return float(np.median(hs)), float(np.median(bs))
+
+
 def test_stress():
-    T.CALLS.clear()
     manh = read({**NAM, "tone": {"stress": "manh"}}, "stress_manh")
-    heads = {c["pitch"] for c, ph in zip(T.CALLS, manh["phrases"]) if c["pitch"] != manh["phrases"][-1]["pitch"]}
-    check(heads == {-10 + 16}, f"💥 nhấn mạnh: vế đầu câu cao +16Hz (vừa +8Hz): {heads}")
-    T.CALLS.clear()
     deu = read({**NAM, "tone": {"stress": "deu"}}, "stress_deu")
-    check(len({c["pitch"] for c in T.CALLS}) == 1, "💥 đều đều: mọi vế cùng cao độ")
+    for name, m, up in (("vừa", BASE["m"], 8), ("nhấn mạnh", manh, 16), ("đều đều", deu, 0)):
+        h, b = head_f0(m)
+        want = 12 * np.log2((108 + up) / 108)
+        got = 12 * np.log2(h / b)
+        check(abs(got - want) < 0.4, f"💥 {name}: vế đầu câu cao hơn vế sau {got:+.2f} cung (muốn +{up}Hz ≈ "
+                                     f"{want:+.2f} cung)")
     lift_m, lift_v = head_lift(manh), head_lift(BASE["m"])
     check(lift_m > lift_v + 1.5, f"💥 nhấn mạnh: vế đầu câu to hơn vế sau {lift_m:.1f} dB (vừa {lift_v:.1f} dB)")
     check(abs(head_lift(deu) - lift_v) < 1.0, "💥 đều đều: không thêm âm lượng")
@@ -259,7 +271,7 @@ def test_flow_in_a_video():
     r = cont(r)
     a = r["messages"][0]
     check(a["method"] == "sendAudio" and "Ông cụ" in text(r) and "Bước 3/3" in text(r), "gửi bản nghe thử phương án")
-    check({c["text"] for c in T.CALLS} >= {khuondoc._tts_text("Có những điều trong cuộc sống,")},
+    check(any(c["text"].startswith("Có những điều trong cuộc sống,") for c in T.CALLS),
           "nghe thử bằng chính 2 câu đầu của video")
     lb = labels(r)
     check(all(x in lb for x in ("⏩ ✅Chậm", "🎚 ✅Trầm", "🪵 ✅Hơi khàn", "⏸ ✅Dài", "🔊 ✅Vừa", "💥 ✅Vừa")),
