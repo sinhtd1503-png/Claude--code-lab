@@ -126,6 +126,13 @@ Xây agent tự động cho kênh TikTok ngách **tuổi thơ, kỷ niệm gia �
 - **`/kehoach` hỏi chọn nhân vật bằng ảnh trước:** chưa có ảnh nhân vật → bot hướng dẫn gửi ảnh (chú thích tên – vai) hoặc bấm "✨ Để AI tự tạo nhân vật"; đã có ảnh → lập kế hoạch với đúng các nhân vật đó
 - Đã kiểm thử trong Docker (căn thời gian, phụ đề, bản nghe thử, đổi nhạc/giọng, dùng lại giọng đã duyệt khi ghép) và thử edge-tts thật với giọng tiếng Việt
 
+### 📌 Sửa lỗi giọng mẫu: "'tokenizers.Tokenizer' object has no attribute 'encode'"
+- **Lỗi:** giọng mẫu (`/giongmau`, VieNeu-TTS) báo `'tokenizers.Tokenizer' object has no attribute 'encode'`.
+- **Nguyên nhân:** `vieneu` 3.9 yêu cầu `tokenizers>=0.20` nhưng không chặn trên, nên lần dựng image mới kéo **tokenizers 1.0.0** — bản này đã bỏ `Tokenizer.encode` (0.23.3 vẫn có). Đã tái hiện: image dựng 21/12 có tokenizers 1.0.0, `encode` không còn.
+- **Đã sửa (nhánh `fix/tokenizers-pin`):** thêm `tokenizers>=0.20,<1` ngay dưới `vieneu` trong `requirements.txt`. Image dựng lại có tokenizers 0.23.3, `Tokenizer.encode` có.
+- **Kiểm thử:** thêm `test_tokenizers_has_encode` vào `tests/test_giong_mau.py`: kiểm dòng chặn phiên bản trong `requirements.txt` và import `vieneu` + `tokenizers` thật (tiến trình riêng) để kiểm `hasattr(tokenizers.Tokenizer, "encode")`. Trong Docker: 31 kiểm tra đạt; chạy với image cũ (tokenizers 1.0.0) thì test báo lỗi đúng như mong đợi. Máy chưa cài vieneu thì bỏ qua phần import thật.
+- **Cần làm:** sau khi merge, chạy lệnh cập nhật VPS ở đầu file (worker được dựng lại với tokenizers 0.23.3) rồi thử lại `/giongmau` → gửi file mẫu → ✅ Tôi xác nhận → nghe thử.
+
 ### 📌 Tóm tắt thay đổi hôm nay (21/12/2026, tối) — Lời răn dạy đọc bằng giọng Google Chirp 3 HD; 🧭 tiến độ 7 bước
 - **Yêu cầu:** chủ đề 3 thôi dùng giọng AI Microsoft, chuyển sang Google Cloud; các phương án giọng theo Google; sau khi duyệt giọng hiện các bước tiếp theo, bước nào xong, bước nào còn phải làm.
 - **Đã chọn:** giọng **Chirp 3 HD** (giọng Google tự nhiên nhất, $30/1 triệu ký tự, **1 triệu ký tự/tháng miễn phí** ≈ 1.000 video 60 giây); **chỉ chủ đề 3** (chủ đề 1, 2 vẫn edge-tts); **chỉ Google** — lỗi thì báo + 🔄 Thử lại, không tự quay về Microsoft; xác thực bằng **khoá API** `GOOGLE_TTS_API_KEY`.
