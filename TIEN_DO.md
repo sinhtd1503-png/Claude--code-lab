@@ -1,6 +1,6 @@
 # Tiến độ dự án — TikTok Content Agent
 
-_Cập nhật: 21/12/2026 (chiều)_
+_Cập nhật: 21/12/2026_
 
 ## 🔄 Lệnh cập nhật VPS (sao chép và dán vào Termius)
 
@@ -128,7 +128,7 @@ Xây agent tự động cho kênh TikTok ngách **tuổi thơ, kỷ niệm gia �
 
 ### 📌 Tóm tắt thay đổi hôm nay (21/12/2026, chiều) — Giọng Microsoft (edge-tts) lỗi từng đợt: không mất lượt đọc
 - **Vấn đề:** edge-tts báo `ConnectionClosedBeforeAudio` (Microsoft đóng kết nối, mã 1006) **từng đợt**: thử 25 lần liên tiếp, có lúc 2 lần đầu lỗi, có lúc chạy hết. Bot chờ ~2.5 phút rồi báo "handler error" và mất cả lượt đọc.
-- **Đã làm (nhánh `fix/edge-tts-tung-dot`):**
+- **Đã làm (PR #55):**
   - Nâng **edge-tts lên 7.4.2** (API không đổi; bản mới có sẵn lỗi `ConnectionClosedBeforeAudio` và tự thử lại ngắn). Cần dựng lại image worker.
   - **Chờ rồi thử lại** khi Microsoft lỗi: 3s, 10s, 30s, 60s, 120s (tổng ~4 phút); giãn **0.3s** giữa các lần gọi. Áp cho cả 3 chủ đề.
   - **Mỗi câu chỉ gọi edge-tts 1 lần** rồi cắt vế theo mốc từng chữ (thay vì 1 lần/vế): ít lần gọi hơn 2–3 lần. Vế đầu câu vẫn được nâng giọng như cũ; muốn quay lại cách cũ: `config.yaml` → `loiday.style.edge.request: phrase`.
@@ -136,10 +136,21 @@ Xây agent tự động cho kênh TikTok ngách **tuổi thơ, kỷ niệm gia �
   - **Hết 4 phút vẫn lỗi:** không còn "handler error". Bot báo *⚠️ Dịch vụ giọng Microsoft đang trục trặc tạm thời — đã đọc xong X/Y vế, bấm 🔄 Thử lại sau vài phút (bot giữ phần đã đọc)*, kèm nút **🔄 Thử lại** chạy lại đúng bước đang làm (giọng đọc, nghe thử, ghép video).
 - **Kiểm thử:** thêm `tests/test_edge_tung_dot.py` (25 kiểm tra): giả lập lỗi 1006 ở câu thứ N → báo X/Y vế, gọi lại chỉ đọc phần thiếu, kết quả giống hệt đọc một lượt; thời gian chờ đúng 3/10/30/60/120s; nút 🔄 Thử lại. Các bộ test cũ chạy lại trong Docker với edge-tts 7.4.2.
 
-### 📌 Tóm tắt thay đổi hôm nay (21/12/2026) — 🎛 Phương án giọng cho Lời răn dạy: 6 giọng, chỉnh từng lớp, nghe thử
+- **Trạng thái cuối ngày 21/12:**
+  - **Đã merge** vào `main`: PR #54 (🎛 phương án giọng + sửa lỗi khuôn xoá cao độ / tốc độ đã chọn) và PR #55 (edge-tts lỗi từng đợt). 5 bộ test đều đạt trong Docker (image dựng từ Dockerfile, edge-tts 7.4.2): `test_edge_tung_dot` 25, `test_khuondoc` 52, `test_sua_loi_doc` 14, `test_giong_mau` 29, `test_phuong_an_giong` 58 kiểm tra — chạy với giọng giả lập, vì máy dev không gọi được edge-tts.
+  - **Chưa xác nhận VPS đã lên bản mới:** chạy lệnh cập nhật đầu file (dựng lại worker vì có edge-tts 7.4.2). `config.yaml` có thay đổi: nếu lệnh báo lỗi, chạy `git checkout config.yaml` rồi chạy lại.
+  - Video đang dở vì lỗi "handler error" cũ không tự chạy lại: mở lại bước giọng đọc của video (🎛 Phương án giọng → ✅ Dùng giọng này, hoặc trả lời tin giọng đọc).
+- **Cần thử thật trên Telegram** (chưa chạy với Microsoft thật):
+  - **🎛 Phương án giọng (ưu tiên):** nghe 6 phương án; chỉnh 2–3 lớp rồi nghe lại. Báo lại nếu mức **khàn** / **nhấn mạnh** quá ít hoặc quá nhiều (chỉnh số trong `khuondoc.RASP` / `_apply_tone`).
+  - **Đọc 1 lần / câu:** nghe vế đầu câu có còn mở giọng rồi hạ tự nhiên không; chỗ cắt vế có bị hụt chữ không. Không ưng → `config.yaml` → `loiday.style.edge.request: phrase` (đọc từng vế như cũ).
+  - **Khi Microsoft lỗi từng đợt:** bot phải báo *đã đọc xong X/Y vế* kèm **🔄 Thử lại**; bấm lại sau vài phút → chỉ đọc phần còn thiếu, không có "handler error".
+  - Mô tả giọng bằng lời: lời ngắn (*trầm hơn nữa, khàn*) đổi ngay; mô tả dài cần Claude (có duyệt ngân sách).
+  - Các mục còn treo từ 14/12: giọng mẫu `/giongmau` với mô hình thật, ElevenLabs (tuỳ chọn), karaoke từng chữ chưa làm.
+
+### 📌 Tóm tắt thay đổi 21/12/2026 (sáng) — 🎛 Phương án giọng cho Lời răn dạy: 6 giọng, chỉnh từng lớp, nghe thử
 - **Yêu cầu của chủ kênh:** nhập mô tả giọng nhưng âm thanh gần như không đổi. Muốn có 5–6 phương án giọng, mỗi phương án chỉnh được tốc độ, độ lớn, độ trầm, độ khàn, nhấn giọng…; chọn xong vài lớp thì nghe thử để duyệt; vẫn chưa ưng mới tới mô tả bằng lời hoặc gửi file giọng mẫu.
 - **Nguyên nhân giọng "không đổi":** khuôn đọc tự kéo mọi giọng nam Nam Minh về cao độ 108 Hz và kéo mọi tốc độ về 4.2 âm tiết/giây, nên đổi cao độ / tốc độ (theo mô tả, theo 🎙 Giọng khác hay `/giongdoc`) bị khuôn **xoá mất**; mô tả không có Gemini chỉ đổi được đúng 2 thứ đó. Đã sửa: khuôn giữ cao độ và tốc độ bạn chọn (giọng mặc định lệch thì vẫn được kéo về khuôn).
-- **Đã làm (nhánh `feat/phuong-an-giong`):**
+- **Đã làm (PR #54):**
   - Nút **🎛 Phương án giọng** ở bước giọng đọc (và trong `/giongdoc`): **bước 1** chọn 1 trong 6 phương án — 👴 Ông cụ từng trải, 👨 Người cha trầm ấm, 🎙 Phát thanh viên đêm khuya, 👩 Người mẹ dịu dàng, 👵 Bà kể chuyện, 🧑 Người anh tâm tình (+ các giọng mẫu đã có) → bot đọc thử ngay 2 câu đầu của video.
   - **Bước 2** ngay trên tin nghe thử có 6 hàng lớp, ✅ là mức đang chọn: ⏩ tốc độ (chậm / vừa / nhanh) · 🔊 độ lớn (nhỏ nhẹ / vừa / to rõ) · 🎚 độ trầm (cao / vừa / trầm / rất trầm) · 🪵 độ khàn (trong / hơi khàn / khàn) · 💥 nhấn giọng (đều đều / vừa / nhấn mạnh) · ⏸ ngắt nghỉ (ngắn / vừa / dài). Bấm mức nào nút đổi ngay; chỉnh 2–3 lớp thì nút hiện **🔊 Nghe thử ngay (đã chỉnh N lớp)**.
   - **Bước 3** 🔊 nghe lại → **✅ Dùng giọng này**: đọc lại lời video, giọng thành mặc định cho các video sau. **😕 Vẫn chưa ưng** → mới hiện 2 cách: mô tả bằng lời (trả lời tin) hoặc gửi file giọng mẫu.
@@ -546,7 +557,7 @@ Xây agent tự động cho kênh TikTok ngách **tuổi thơ, kỷ niệm gia �
 
 ## 📋 Các bước cần cấu hình tiếp
 
-1. **Cập nhật VPS** sau khi PR sửa lỗi edge-tts merge (lệnh đầu file; dựng lại worker vì nâng edge-tts lên 7.4.2) → `/trangthai` phải thấy **🔖 Phiên bản: 21/12/2026 · giọng Microsoft lỗi từng đợt: giữ phần đã đọc, 🔄 Thử lại**. Kiểm tra `.env` trên VPS có `GEMINI_API_KEY` để dùng ảnh nền và giọng AI theo mô tả.
+1. **Cập nhật VPS** lên bản có PR #54 và #55 (lệnh đầu file; dựng lại worker vì nâng edge-tts lên 7.4.2) → `/trangthai` phải thấy **🔖 Phiên bản: 21/12/2026 · giọng Microsoft lỗi từng đợt: giữ phần đã đọc, 🔄 Thử lại**. Kiểm tra `.env` trên VPS có `GEMINI_API_KEY` để dùng ảnh nền và giọng AI theo mô tả.
 2. `/giongdoc` → **🎛 Phương án giọng** → nghe thử từng phương án, chỉnh 2–3 lớp → 🔊 nghe lại → **✅ Dùng giọng này**.
 3. `/giongmau` → gửi file giọng mẫu (người nói đã đồng ý) → **✅ Tôi xác nhận** → nghe thử; giọng mẫu thành giọng đọc mặc định chủ đề 3.
 4. `/giongdoc` → **🔊 Nghe thử khuôn đọc** → chỉnh độ dài ngắt (và cao độ / tốc độ nếu dùng giọng máy).
