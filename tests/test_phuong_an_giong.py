@@ -268,13 +268,16 @@ def test_flow_in_a_video():
     r = tap(opts[0])
     check(r["next"] == {"action": "vtry", "id": cid}, "chọn phương án → đọc thử ngay")
     T.CALLS.clear()
+    T.GOOGLE_CALLS.clear()
     r = cont(r)
     a = r["messages"][0]
     check(a["method"] == "sendAudio" and "Ông cụ" in text(r) and "Bước 3/3" in text(r), "gửi bản nghe thử phương án")
-    check(any(c["text"].startswith("Có những điều trong cuộc sống,") for c in T.CALLS),
-          "nghe thử bằng chính 2 câu đầu của video")
+    said = [c["body"]["input"]["text"] for c in T.GOOGLE_CALLS]
+    check(said and said[0].startswith("Có những điều trong cuộc sống") and not T.CALLS
+          and all(c["body"]["voice"]["name"] == "vi-VN-Chirp3-HD-Algenib" for c in T.GOOGLE_CALLS),
+          "nghe thử bằng chính 2 câu đầu của video, giọng Google Algenib (không gọi Microsoft)")
     lb = labels(r)
-    check(all(x in lb for x in ("⏩ ✅Chậm", "🎚 ✅Trầm", "🪵 ✅Hơi khàn", "⏸ ✅Dài", "🔊 ✅Vừa", "💥 ✅Vừa")),
+    check(all(x in lb for x in ("⏩ ✅Chậm", "🎚 ✅Vừa", "🪵 ✅Trong", "⏸ ✅Dài", "🔊 ✅Vừa", "💥 ✅Vừa")),
           "bước 2: 6 hàng lớp, ✅ đúng mức của phương án Ông cụ")
     code = {t: d for t, d in zip(labels(r), buttons(r))}
     r = tap(code["🪵 Khàn"], mid=91)
@@ -313,7 +316,7 @@ def test_music_follows_loudness():
     tap(f"vp:{cid * 100 + 3}")          # 👩 Người mẹ dịu dàng: nhỏ nhẹ
     cont(tap(f"vu:{cid}"))
     item = W.DB_.get_content(cid)
-    check(item["script"]["wisdom"]["voice"]["voice"] == "vi-VN-HoaiMyNeural", "phương án Người mẹ = giọng nữ")
+    check(item["script"]["wisdom"]["voice"]["name"] == "Vindemiatrix", "phương án Người mẹ = giọng nữ Google Vindemiatrix")
     check(W.cfg_for(item)["video"]["music_below_voice_db"] == 11, "giọng nhỏ nhẹ → nhạc cách giọng 11 dB (nhạc giữ mức)")
 
 
@@ -327,18 +330,18 @@ def test_description():
     check("độ trầm: rất trầm" in text(r), "báo lại đã chỉnh gì")
     seen = {}
 
-    def fake_vft(desc, cur):
+    def fake_pick(desc, cur):
         seen["desc"] = desc
-        return wisdom.VoicePick(voice="vi-VN-NamMinhNeural", pitch=-10, rate=-12, note_vi="Giọng ông cụ kể chuyện",
-                                tone=wisdom.ToneLevels(speed="cham", rasp="khan", depth="tram", pause="dai"))
-    wisdom.voice_from_text = fake_vft
+        return wisdom.GoogleVoicePick(name="Algenib", note_vi="Giọng ông cụ kể chuyện",
+                                      tone=wisdom.ToneLevels(speed="cham", rasp="khan", depth="tram", pause="dai"))
+    wisdom.design_google_voice = fake_pick
     W.BUDGET.ensure = lambda *a, **k: None  # the Claude budget is approved
     r = W.wisdom_voice_step(cid, text="giọng ông cụ miền Bắc khàn khàn, chậm rãi như kể chuyện cho cháu nghe")
     v = W.DB_.get_content(cid)["script"]["wisdom"]["voice"]
-    check(seen and v["tone"]["rasp"] == "khan" and v["tone"]["speed"] == "cham",
-          "mô tả dài → Claude chọn giọng gốc + mức từng lớp, lớp được áp lên giọng")
+    check(seen and v["engine"] == "google" and v["name"] == "Algenib" and v["tone"]["rasp"] == "khan"
+          and v["tone"]["speed"] == "cham", "mô tả dài → Claude chọn giọng Google + mức từng lớp")
     check("Giọng ông cụ kể chuyện" in text(r) and "khàn" in text(r), "báo lại giọng đã chọn và các lớp")
-    schema = json.dumps(wisdom.VoicePick.model_json_schema(), ensure_ascii=False)
+    schema = json.dumps(wisdom.GoogleVoicePick.model_json_schema(), ensure_ascii=False)
     check("rasp" in schema and "khan" in schema and "Độ khàn" in schema, "Claude được hỏi đủ các lớp giọng")
 
 

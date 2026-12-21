@@ -4,8 +4,7 @@ NoAudioReceived). The reading must survive it:
   - backoff 3, 10, 30, 60, 120 s, then TTSUnavailable (no "handler error");
   - every request cached in the video's audio folder: a retry only asks for what is missing;
   - one request per sentence (phrases cut at the word boundaries), 0.3 s between requests;
-  - on Telegram: "⚠️ Dịch vụ giọng Microsoft đang trục trặc tạm thời — đã đọc xong X/Y vế…" + 🔄 Thử lại that runs
-    the same voice step again.
+  - on Telegram (now with Google, topic 3's voice): see tests/test_giong_google.py.
 
 Run:  python3 tests/test_edge_tung_dot.py
 
@@ -157,32 +156,6 @@ def test_sentence_requests():
     khuondoc.read(T.SCRIPT6[:2], NAM, TMP / "phr", st)
     check(len(STREAM) == len(khuondoc.plan(T.SCRIPT6[:2], khuondoc.settings(st), NAM)),
           "config edge.request: phrase → vẫn đọc từng vế như cũ")
-
-
-def test_telegram():
-    sc = {"kind": "wisdom", "title": "T", "scenes": [{"narration": khuondoc.clean(x), "doc": x} for x in T.SCRIPT6]}
-    cid = W.DB_.create_content({"topic": "loiday", "target_sec": 30})
-    W.DB_.update_content(cid, script=sc, status="voice_review")
-    reset(starts=("Đừng đợi đến lúc",))   # the 5th sentence keeps failing
-    step = {"action": "wvoice", "id": cid}
-    r = W.cont(step, "t")
-    txt = "\n".join(str(m["payload"].get("text") or "") for m in r["messages"])
-    btn = [b["callback_data"] for m in r["messages"]
-           for row in (m["payload"].get("reply_markup") or {}).get("inline_keyboard", []) for b in row]
-    total = len(khuondoc.plan(T.SCRIPT6, khuondoc.settings(W.wstyle()), W.wisdom_voice_default()))
-    check("Dịch vụ giọng Microsoft đang trục trặc tạm thời" in txt and "Lỗi:" not in txt,
-          "hết backoff: không văng lỗi, báo dịch vụ Microsoft trục trặc tạm thời")
-    check(f"/{total}</b> vế" in txt and "bot giữ phần đã đọc" in txt and "🔄 Thử lại" in txt,
-          "báo đã đọc xong X/Y vế, bấm 🔄 Thử lại sau vài phút")
-    rt = [b for b in btn if b.startswith("rt:")]
-    check(len(rt) == 1, "có nút 🔄 Thử lại")
-    check(W.DB_.get_content(cid)["status"] == "voice_review", "video vẫn ở bước giọng đọc")
-    reset()
-    r = W.tg_button({"data": rt[0], "message_id": 5, "chat_id": os.environ["TELEGRAM_CHAT_ID"]}, "t")
-    check(r["next"] == step, "🔄 Thử lại → chạy lại đúng bước giọng đọc của video")
-    r = W.cont(r["next"], "t")
-    check(any(m["method"] == "sendAudio" for m in r["messages"]) and len(STREAM) == 2,
-          f"lần thử lại chỉ đọc 2 câu còn thiếu ({len(STREAM)} lần gọi) rồi gửi bản nghe giọng đọc")
 
 
 if __name__ == "__main__":

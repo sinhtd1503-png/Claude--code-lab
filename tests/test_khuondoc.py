@@ -94,7 +94,49 @@ def fake_gemini(text: str, voice: dict, out: Path, model: str) -> float:
     return len(x) / SR
 
 
+GOOGLE_F0 = {"Vindemiatrix": 200.0, "Gacrux": 180.0, "Sulafat": 205.0, "Kore": 210.0}  # others: male voices
+GOOGLE_CALLS: list[dict] = []
+
+
+class _Resp:
+    def __init__(self, status: int, data: dict):
+        self.status_code, self._data, self.text = status, data, json.dumps(data)
+
+    def json(self):
+        return self._data
+
+
+def fake_google_post(url, json=None, timeout=None, headers=None):
+    """Google Cloud TTS text:synthesize: a WAV (base64) at 24 kHz, 4.0 syllables/s × speakingRate, its own silences
+    before/after (Chirp 3 HD gives no word timings). f0 by voice: male 112 Hz, female ~200 Hz."""
+    import base64
+    import io
+    body = json
+    GOOGLE_CALLS.append({"url": url, "body": body, "key": (headers or {}).get("X-goog-api-key")})
+    name = body["voice"]["name"].rsplit("-", 1)[-1]
+    rate = float(body["audioConfig"].get("speakingRate", 1.0))
+    toks = [t for t in body["input"]["text"].split() if khuondoc.WORD_RE.search(t)]
+    syl = 1.0 / (4.0 * rate)
+    f0 = GOOGLE_F0.get(name, 112.0)
+    parts = [np.zeros(int(0.12 * SR), np.float32)]
+    for _ in toks:
+        on = int(round(0.75 * syl * SR))
+        parts += [_tone(on, f0), np.zeros(int(round(syl * SR)) - on, np.float32)]
+    parts.append(np.zeros(int(0.3 * SR), np.float32))
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as fh:
+        fh.setnchannels(1)
+        fh.setsampwidth(2)
+        fh.setframerate(SR)
+        fh.writeframes((np.clip(np.concatenate(parts), -1, 1) * 32767).astype("<i2").tobytes())
+    return _Resp(200, {"audioContent": base64.b64encode(buf.getvalue()).decode()})
+
+
 khuondoc.edge_phrase = fake_edge
+from tiktok_agent import googletts  # noqa: E402
+
+googletts._post = fake_google_post
+os.environ.setdefault("GOOGLE_TTS_API_KEY", "test-key")
 khuondoc._sleep = lambda sec: None  # the 0.3 s gap between edge-tts requests (checked in test_edge_tung_dot)
 wisdom.gemini_tts = fake_gemini
 
@@ -312,7 +354,8 @@ def test_prompt_and_worker():
     btns = [b["callback_data"] for row in m["reply_markup"]["inline_keyboard"] for b in row]
     check("kd:0" in btns and "Nghe thử khuôn đọc" in json.dumps(m["reply_markup"], ensure_ascii=False),
           "/giongdoc có nút 🔊 Nghe thử khuôn đọc")
-    check("-25%" in m["text"] and "-15%" in m["text"] and "0.25s" in m["text"], "/giongdoc hiện khuôn hiện tại")
+    check("3.2" in m["text"] and "4.2" in m["text"] and "0.25s" in m["text"] and "Chirp 3 HD" in m["text"]
+          and "Google TTS tháng này" in m["text"], "/giongdoc hiện khuôn hiện tại (giọng Google, số ký tự tháng này)")
     W.khuon_button(1, None)
     W.khuon_button(3, None)
     W.khuon_button(6, None)
@@ -326,11 +369,16 @@ def test_prompt_and_worker():
     nxt = W.khuon_button(0, None)
     check(nxt["next"] == {"action": "kdsample"}, "bấm Nghe thử → bước đọc mẫu")
     CALLS.clear()
+    GOOGLE_CALLS.clear()
     res = W.khuon_sample()
     a = res["messages"][0]
     check(a["method"] == "sendAudio" and (data / a["file"]).is_file() and "kd:0" in a["payload"]["reply_markup"],
           "đọc 2 câu mẫu → gửi bản nghe thử kèm nút chỉnh")
-    check(len(CALLS) == 2 and "|" not in CALLS[0]["text"], "câu mẫu: mỗi câu 1 lần gọi, rồi cắt từng vế")
+    texts = [c["body"]["input"]["text"] for c in GOOGLE_CALLS]
+    check(not CALLS and len(texts) >= 4 and all(t.endswith(".") and "|" not in t for t in texts)
+          and all(c["key"] == "test-key" and c["body"]["voice"]["name"].startswith("vi-VN-Chirp3-HD-")
+                  for c in GOOGLE_CALLS),
+          f"câu mẫu đọc bằng Google Chirp 3 HD, từng vế ({len(texts)} lần gọi), không gọi Microsoft")
     W.khuon_cmd("/giongdoc macdinh")
     check(W.wtweaks() == {}, "/giongdoc macdinh về mặc định")
     # the narration cache follows the template
