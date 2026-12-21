@@ -300,10 +300,11 @@ class WisdomScript(BaseModel):
 
 
 def write_wisdom(niche: dict, idea: dict, target_sec: int, owner_notes: list[str], feedback: str | None = None,
-                 previous: dict | None = None, style: dict | None = None) -> WisdomScript:
-    """`style` = the reading template (config loiday.style): the length is sized to its pace and pauses."""
+                 previous: dict | None = None, style: dict | None = None, tone: dict | None = None) -> WisdomScript:
+    """`style` = the reading template (config loiday.style): the length is sized to its pace and pauses (and to the
+    voice's tone layers: a slower voice / longer pauses → less text)."""
     from . import khuondoc
-    b = khuondoc.length_budget(target_sec, khuondoc.settings(style))
+    b = khuondoc.length_budget(target_sec, khuondoc.settings(style, None, tone))
     lo, hi = b["phrase_syllables"]
     parts = [
         f"Viết lời đọc cho MỘT video TikTok ~{target_sec} giây thuộc chủ đề '{niche.get('name', '')}', trụ cột: "

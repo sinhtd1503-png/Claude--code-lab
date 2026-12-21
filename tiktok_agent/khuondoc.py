@@ -72,6 +72,67 @@ DEFAULTS: dict = {
 
 WORD_RE = re.compile(r"\w", re.UNICODE)
 
+# ---------------------------------------------------------------- tone layers (phương án giọng, chosen on Telegram)
+# Every level is applied where the template cannot undo it: speed moves the template's target pace, depth is a pitch
+# shift AFTER the template's own pitch fit, loudness moves the voice (and keeps the music where it was), rasp is
+# added to the joined voice, stress changes how much each sentence opens, pause scales every silence.
+LAYERS: dict = {
+    "speed": {"label": "⏩ Tốc độ", "levels": {"cham": ("Chậm", 0.85), "vua": ("Vừa", 1.0), "nhanh": ("Nhanh", 1.12)}},
+    "loud": {"label": "🔊 Độ lớn", "levels": {"nho": ("Nhỏ nhẹ", -4.0), "vua": ("Vừa", 0.0), "lon": ("To rõ", 3.0)}},
+    "depth": {"label": "🎚 Độ trầm", "levels": {"cao": ("Cao", 1.5), "vua": ("Vừa", 0.0), "tram": ("Trầm", -1.5),
+                                               "sau": ("Rất trầm", -3.0)}},
+    "rasp": {"label": "🪵 Độ khàn", "levels": {"trong": ("Trong", 0), "hoi": ("Hơi khàn", 1), "khan": ("Khàn", 2)}},
+    "stress": {"label": "💥 Nhấn giọng", "levels": {"deu": ("Đều đều", 0), "vua": ("Vừa", 1), "manh": ("Nhấn mạnh", 2)}},
+    "pause": {"label": "⏸ Ngắt nghỉ", "levels": {"ngan": ("Ngắn", 0.75), "vua": ("Vừa", 1.0), "dai": ("Dài", 1.4)}},
+}
+TONE_DEFAULT = {"speed": "vua", "loud": "vua", "depth": "vua", "rasp": "trong", "stress": "vua", "pause": "vua"}
+
+
+def tone(t: dict | None) -> dict:
+    """Every layer with a valid level (unknown layers / levels → the default level)."""
+    t = t or {}
+    return {k: (t.get(k) if t.get(k) in LAYERS[k]["levels"] else TONE_DEFAULT[k]) for k in LAYERS}
+
+
+def tone_value(t: dict | None, layer: str):
+    return LAYERS[layer]["levels"][tone(t)[layer]][1]
+
+
+def tone_label(t: dict | None, only_changed: bool = False) -> str:
+    t = tone(t)
+    parts = [f"{LAYERS[k]['label'].split(' ', 1)[1]}: {LAYERS[k]['levels'][v][0].lower()}" for k, v in t.items()
+             if not only_changed or v != TONE_DEFAULT[k]]
+    return ", ".join(parts)
+
+
+def _apply_tone(s: dict, t: dict | None) -> dict:
+    t = tone(t)
+    k = float(tone_value(t, "speed"))
+    s["speed_syl_per_s"] = round(float(s["speed_syl_per_s"]) * k, 3)
+    s["intro_speed_syl_per_s"] = round(float(s["intro_speed_syl_per_s"]) * k, 3)
+    pct = int(round((k - 1) * 100))  # edge-tts reads nearer the new pace, so the fit stretches less
+    if s["edge"].get("voice_rate_ref_pct") is None:  # the voice's own rate is measured against the template's rate
+        s["edge"]["voice_rate_ref_pct"] = int(s["edge"]["rate_pct"])
+    s["edge"]["rate_pct"] = int(s["edge"]["rate_pct"]) + pct
+    s["edge"]["intro_rate_pct"] = int(s["edge"]["intro_rate_pct"]) + pct
+    s["tempo_scale"] = k  # voices that keep their own pace (giọng mẫu): stretched by this instead
+    d = float(tone_value(t, "loud"))
+    s["loudness_lufs"] = float(s["loudness_lufs"]) + d
+    s["music_below_voice_db"] = float(s["music_below_voice_db"]) + d  # the music stays where it was
+    st = float(tone_value(t, "depth"))
+    s["tone_semitones"] = st
+    s["tone_bass_db"] = max(-1.5, min(2.5, -0.8 * st))  # a deeper voice also gets a little more chest
+    s["rasp"] = int(tone_value(t, "rasp"))
+    lv = int(tone_value(t, "stress"))
+    up = int(s["edge"]["head_pitch_up_hz"])
+    s["edge"]["head_pitch_up_hz"] = (0, up, 2 * up)[lv]
+    s["head_gain_db"] = (0.0, 0.0, 5.0)[lv]           # the opening phrase louder (≈ +2 dB after the compressor)
+    s["head_semitones"] = (0.0, 0.0, 1.0)[lv]         # voices without a pitch knob: the opening phrase shifted up
+    s["stress"] = lv
+    s["tone_pause"] = float(tone_value(t, "pause"))
+    s["tone"] = t
+    return s
+
 
 # ---------------------------------------------------------------- settings
 
@@ -82,19 +143,37 @@ def _merge(base: dict, over: dict) -> dict:
     return out
 
 
-def settings(style: dict | None = None, tweaks: dict | None = None) -> dict:
+def settings(style: dict | None = None, tweaks: dict | None = None, tone: dict | None = None) -> dict:
     """config `loiday.style` on top of DEFAULTS, then the owner's quick tweaks from /giongdoc:
-    pitch_shift_hz (added to the voice's pitch), rate_shift_pct (added to both rates), pause_scale (× every pause)."""
+    pitch_shift_hz (added to the voice's pitch), rate_shift_pct (added to both rates), pause_scale (× every pause),
+    then the voice's tone layers (LAYERS: speed, loudness, depth, rasp, stress, pauses)."""
     s = _merge(DEFAULTS, style or {})
     t = tweaks or {}
     s["pitch_shift_hz"] = int(t.get("pitch_shift_hz", 0))
     s["rate_shift_pct"] = int(t.get("rate_shift_pct", 0))
     s["pause_scale"] = max(0.4, min(2.5, float(t.get("pause_scale", 1.0))))
+    return _apply_tone(s, tone)
+
+
+def for_voice(s: dict, voice: dict | None) -> dict:
+    """The pace this voice asks for: a voice (or a /giongdoc rate tweak) slower / faster than the template's own rate
+    moves the target pace by as much — otherwise the pace fit would stretch it straight back."""
+    voice = voice or {}
+    edge = s["edge"]
+    ref = int(edge["voice_rate_ref_pct"])
+    own = _int(voice.get("rate"), ref) - ref if not voice.get("engine") else 0
+    shift = own + int(s.get("rate_shift_pct", 0))
+    if not shift:
+        return s
+    s = copy.deepcopy(s)
+    for key, rate in (("speed_syl_per_s", "rate_pct"), ("intro_speed_syl_per_s", "intro_rate_pct")):
+        base = 100.0 + int(edge[rate])
+        s[key] = round(float(s[key]) * max(0.5, (base + shift) / max(1.0, base)), 3)
     return s
 
 
 def pauses(s: dict) -> dict:
-    k = s.get("pause_scale", 1.0)
+    k = s.get("pause_scale", 1.0) * float(s.get("tone_pause", 1.0))
     return {"phrase": float(s["pause_phrase"]) * k, "sentence": float(s["pause_sentence"]) * k,
             "closing": float(s["pause_before_closing"]) * k}
 
@@ -266,6 +345,56 @@ def _stretch(x: np.ndarray, factor: float) -> np.ndarray:
     return np.frombuffer(p.stdout, dtype=np.float32).copy()
 
 
+def _pitch(x: np.ndarray, semitones: float) -> np.ndarray:
+    """Pitch × 2^(semitones/12), length and formants kept (ffmpeg rubberband)."""
+    if abs(semitones) < 1e-3 or x.size == 0:
+        return x
+    p = subprocess.run(["ffmpeg", "-v", "error", "-f", "f32le", "-ar", str(SR), "-ac", "1", "-i", "-",
+                        "-af", f"rubberband=pitch={2 ** (semitones / 12):.5f}:formant=preserved", "-f", "f32le", "-"],
+                       input=x.tobytes(), capture_output=True, check=True)
+    y = np.frombuffer(p.stdout, dtype=np.float32).copy()
+    return np.pad(y, (0, max(0, x.size - y.size)))[:x.size]
+
+
+def _box(x: np.ndarray, n: int) -> np.ndarray:
+    """Moving average over n samples (centered), O(len)."""
+    n = max(1, int(n))
+    c = np.cumsum(np.concatenate([np.zeros(1), x.astype(np.float64)]))
+    k = np.arange(x.size)
+    a, b = np.clip(k - n // 2, 0, x.size), np.clip(k + n - n // 2, 0, x.size)
+    return ((c[b] - c[a]) / np.maximum(1, b - a)).astype(np.float32)
+
+
+def _band(x: np.ndarray, lo: float, hi: float) -> np.ndarray:
+    f = np.fft.rfftfreq(x.size, 1 / SR)
+    X = np.fft.rfft(x)
+    X[(f < lo) | (f > hi)] = 0
+    return np.fft.irfft(X, x.size).astype(np.float32)
+
+
+RASP = {1: {"breath": 0.22, "rough": 0.25, "drive": 2.0}, 2: {"breath": 0.42, "rough": 0.45, "drive": 3.2}}
+
+
+def roughen(x: np.ndarray, level: int) -> np.ndarray:
+    """Độ khàn: an older, husky voice. Air (band-passed noise following the voice's own loudness), a fast irregular
+    flutter of the amplitude (rough / gravelly) and soft saturation (more harmonics). Silences stay silent."""
+    if level <= 0 or x.size < SR // 10:
+        return x
+    c = RASP[min(2, level)]
+    rng = np.random.default_rng(1503)
+    env = _box(np.abs(x), int(0.01 * SR))
+    peak = float(np.max(np.abs(x))) or 1.0
+    noise = _band(rng.standard_normal(x.size).astype(np.float32), 1200, 6500)
+    noise /= float(np.sqrt(np.mean(noise ** 2))) or 1.0
+    flutter = _band(rng.standard_normal(x.size).astype(np.float32), 25, 70)
+    flutter /= float(np.max(np.abs(flutter))) or 1.0
+    y = x * (1.0 + c["rough"] * flutter)
+    d = c["drive"]
+    y = np.tanh(d * y / peak) / math.tanh(d) * peak
+    y = y + c["breath"] * env * noise
+    return (y * (peak / (float(np.max(np.abs(y))) or 1.0))).astype(np.float32)
+
+
 def _speech_words(x: np.ndarray, text: str) -> list[dict]:
     """No word timings (Gemini/ElevenLabs/giọng mẫu; `x` = the audible part): spread the words over the phrase,
     weighted by length so long words get more time."""
@@ -289,11 +418,12 @@ def read(lines: list[str], voice: dict, workdir: Path, style: dict | None = None
          synth: Synth | None = None, model: str = "gemini-2.5-flash-preview-tts") -> dict:
     """Read `lines` with the template → meta {"file", "path", "duration", "scenes", "cues", "words", "phrases",
     "report"} (same shape as audio.narration_track, plus word timings and a report)."""
-    s = settings(style, tweaks)
+    s = settings(style, tweaks, voice.get("tone"))
     workdir.mkdir(parents=True, exist_ok=True)
     engine = voice.get("engine") or "edge"
     if engine == "clone":
         s = clone_settings(s, voice)
+    s = for_voice(s, voice)
     phrases = plan(lines, s, voice)
     if not phrases:
         raise ValueError("Không có lời đọc")
@@ -327,8 +457,10 @@ def read(lines: list[str], voice: dict, workdir: Path, style: dict | None = None
         measured = syl / max(0.05, speech)
         target = float(s["intro_speed_syl_per_s"] if grp else s["speed_syl_per_s"])
         f = target / measured
-        f = max(0.75, min(1.35, f)) if s.get("speed_fit", True) and abs(f - 1) > float(s["speed_fit_tolerance"]) \
-            else 1.0
+        if s.get("speed_fit", True):
+            f = max(0.75, min(1.35, f)) if abs(f - 1) > float(s["speed_fit_tolerance"]) else 1.0
+        else:  # the voice keeps its own pace; only the chosen speed layer moves it
+            f = float(s.get("tempo_scale", 1.0)) if abs(float(s.get("tempo_scale", 1.0)) - 1) > 1e-3 else 1.0
         fit["intro" if grp else "body"] = {"measured": round(measured, 2), "target": target, "tempo": round(f, 4)}
         for k in idx:
             if f != 1.0:
@@ -337,6 +469,12 @@ def read(lines: list[str], voice: dict, workdir: Path, style: dict | None = None
                 r = (y.size / SR) / (p["x"].size / SR) if p["x"].size else 1.0
                 p["x"] = y
                 p["words"] = [{**w, "start": w["start"] * r, "end": w["end"] * r} for w in p["words"]]
+    # stress: the opening phrase of each sentence a little louder (and higher, for voices without a pitch knob)
+    g, up = float(s.get("head_gain_db", 0.0)), float(s.get("head_semitones", 0.0))
+    for ph, p in zip(phrases, parts):
+        if ph["head"] and (g or (up and engine != "edge")):
+            x = _pitch(p["x"], up) if up and engine != "edge" else p["x"]
+            p["x"] = (x * 10 ** (g / 20)).astype(np.float32)
     for p in parts:  # silence actually heard before/after each phrase (stretching smears the edges a little)
         on, off = _audible(p["x"])
         p["head"], p["tail"] = on, max(0.0, p["x"].size / SR - off)
@@ -368,19 +506,21 @@ def read(lines: list[str], voice: dict, workdir: Path, style: dict | None = None
         chunks.append(x)
         t += x.size / SR
     y = np.concatenate(chunks) if chunks else np.zeros(1, dtype=np.float32)
-    # 4) pitch towards the template's median (default male edge voice only), then the polish chain
+    y = roughen(y, int(s.get("rasp", 0)))
+    # 4) pitch towards the template's median (default male edge voice only), the depth layer, then the polish chain
     raw = workdir / "kd_raw.wav"
     _write_wav(raw, y)
     shift = pitch_correction(raw, words_out, s, voice) if engine == "edge" else 0.0
     out = workdir / "narration.mp3"
     natural = engine == "clone" and not s["clone"].get("eq", False)
-    loud = polish(raw, out, s, shift, natural=natural)
+    loud = polish(raw, out, s, shift + float(s.get("tone_semitones", 0.0)), natural=natural)
     raw.unlink(missing_ok=True)
     dur = _duration(out)
     scenes = [{"start": a, "end": b} for _, (a, b) in sorted(sent_span.items())]
     report = {"expected_sec": round(expected_duration(phrases, s), 2), "speech_fit": fit,
               "pitch_shift_semitones": round(shift, 2), "loudness": loud, "phrases": len(phrases),
-              "eq": not natural, "pauses": pauses(s)}
+              "eq": not natural, "pauses": pauses(s), "tone": s.get("tone"),
+              "tone_semitones": float(s.get("tone_semitones", 0.0)), "rasp": int(s.get("rasp", 0))}
     meta = {"file": out.name, "duration": dur, "engine": engine, "voice": voice.get("voice") or voice.get("name"),
             "style": "khuon_doc", "scenes": scenes, "cues": cues, "words": words_out,
             "phrases": [{k: ph[k] for k in ("sentence", "text", "rate", "pitch", "pause", "intro")} for ph in phrases],
@@ -465,8 +605,14 @@ def gemini_style(voice: dict, s: dict, ph: dict) -> str:
     """The described voice (owner's own description, else the template's voice_en) + how to say this phrase."""
     base = (voice.get("style") or s.get("voice_en") or "").strip().rstrip(".:")
     pace = "slow and unhurried, leading the listener in" if ph["intro"] else "calm, steady pace"
-    shape = ("open this phrase slightly higher, then settle down at its end" if ph["head"]
-             else "keep it lower and let it fall gently at the end")
+    lv = int(s.get("stress", 1))
+    if lv == 0:
+        shape = "even and level, no emphasis"
+    elif ph["head"]:
+        shape = ("open this phrase clearly higher with firm emphasis, then settle down at its end" if lv == 2
+                 else "open this phrase slightly higher, then settle down at its end")
+    else:
+        shape = "keep it lower and let it fall gently at the end"
     return f"{base}. Read only this short phrase, {pace}; {shape}"
 
 
@@ -533,13 +679,17 @@ def pitch_correction(path: Path, words: list[dict], s: dict, voice: dict) -> flo
     m = voicematch.measure(path, words[0]["start"], words[-1]["end"])
     if not m or not m.get("f0"):
         return 0.0
-    st = 12 * math.log2(float(s["pitch_hz_median"]) / float(m["f0"]))
+    # the target follows the pitch the owner picked (voice pitch and /giongdoc tweak, edge-tts "±N Hz")
+    own = _int(voice.get("pitch"), s["edge"]["pitch_hz"]) + int(s.get("pitch_shift_hz", 0)) - int(s["edge"]["pitch_hz"])
+    target = max(60.0, float(s["pitch_hz_median"]) + own)
+    st = 12 * math.log2(target / float(m["f0"]))
     return 0.0 if abs(st) < 0.75 else max(-2.0, min(2.0, st))
 
 
 def eq_chain(s: dict, semitones: float = 0.0) -> str:
     pitch = f"rubberband=pitch={2 ** (semitones / 12):.5f}:formant=preserved," if semitones else ""
-    return (f"{pitch}highpass=f=70,lowshelf=f=150:g=3,equalizer=f=3900:t=h:width=2000:g=-2,lowpass=f=9000,"
+    bass = 3 + float(s.get("tone_bass_db", 0.0))
+    return (f"{pitch}highpass=f=70,lowshelf=f=150:g={bass:g},equalizer=f=3900:t=h:width=2000:g=-2,lowpass=f=9000,"
             "acompressor=threshold=0.1:ratio=3:attack=15:release=250:makeup=1.5:knee=4")
 
 
@@ -548,6 +698,14 @@ def polish(src: Path, out: Path, s: dict, semitones: float = 0.0, natural: bool 
     natural=True (sample voice): no EQ, no compression — only a plain gain to the loudness, peaks limited."""
     i, lra, tp = float(s["loudness_lufs"]), float(s["lra"]), float(s["true_peak"])
     if natural:
+        if abs(semitones) > 1e-3:  # the depth layer on a sample voice: pitch only, colour untouched
+            shifted = src.with_name(src.stem + "_p.wav")
+            _run(["ffmpeg", "-y", "-v", "error", "-i", str(src), "-af",
+                  f"rubberband=pitch={2 ** (semitones / 12):.5f}:formant=preserved", str(shifted)])
+            try:
+                return _gain_to(shifted, out, i, tp)
+            finally:
+                shifted.unlink(missing_ok=True)
         return _gain_to(src, out, i, tp)
     pre = eq_chain(s, semitones)
     p = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(src), "-af",

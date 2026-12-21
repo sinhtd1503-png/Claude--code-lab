@@ -302,16 +302,18 @@ Mỗi lần bạn bấm **Duyệt kịch bản**, hệ thống cập nhật mộ
         khác**, hoặc mô tả **riêng từng phần**: **✍️ Tả font đầu / ✍️ Tả phụ đề / ✍️ Tả font kết** → **Trả lời** tin bot
         gửi bằng mô tả (vd *câu kết: font có chân trang nhã như lời đề tặng*; *phụ đề: chữ tròn vàng nhạt, to, có nền
         mờ, đặt cao hơn*) — chỉ phần đó đổi. Trả lời thẳng ảnh minh hoạ = mô tả cho cả 3 phần.
-     3. **🎙 Giọng đọc** (nghe riêng giọng): **🎙 Giọng khác** (nam trầm ấm, nam sâu lắng, nữ dịu dàng, nữ trầm ấm, và khi
-        có `GEMINI_API_KEY`: *AI – Ông cụ kể chuyện*, *AI – Người mẹ dịu dàng*), hoặc **✍️ Mô tả giọng** → **Trả lời**
-        bằng mô tả giọng muốn có, vd *giọng ông cụ miền Bắc, trầm khàn, chậm rãi như kể chuyện cho cháu*, *giọng
-        người mẹ trẻ, dịu dàng, hơi nghẹn ngào*. Có `GEMINI_API_KEY`: hệ thống **tạo giọng AI mới** (Gemini TTS, 30
-        giọng gốc + chỉ dẫn cách đọc) và gửi nghe thử (≈ $0.02/phút lời đọc, lần đầu hỏi duyệt ngân sách). Chưa có
-        key: chỉ chỉnh được nam/nữ, độ trầm, tốc độ.
-        Mọi giọng đều đọc theo **khuôn đọc** (từng vế 6–8 âm tiết, ngắt đều, 2 câu đầu chậm, -16 LUFS) — nghe thử và
-        chỉnh khuôn bằng `/giongdoc`.
-        Muốn đọc bằng **giọng của một người cụ thể** (đã đồng ý): trả lời tin bước giọng đọc bằng file ghi âm
-        giọng mẫu, hoặc dùng `/giongmau` — hệ thống sao chép giọng đó (chạy trên VPS, miễn phí).
+     3. **🎙 Giọng đọc** (nghe riêng giọng). Không ưng → **🎛 Phương án giọng**:
+        - **Bước 1:** chọn 1 trong 6 phương án (👴 Ông cụ từng trải, 👨 Người cha trầm ấm, 🎙 Phát thanh viên đêm khuya,
+          👩 Người mẹ dịu dàng, 👵 Bà kể chuyện, 🧑 Người anh tâm tình, và các giọng mẫu đã có) → bot đọc thử ngay 2 câu
+          đầu của video.
+        - **Bước 2:** trên tin nghe thử có 6 hàng: ⏩ tốc độ · 🔊 độ lớn · 🎚 độ trầm · 🪵 độ khàn · 💥 nhấn giọng · ⏸ ngắt
+          nghỉ (✅ = mức đang chọn). Bấm để đổi; chỉnh 2–3 lớp rồi bấm **🔊 Nghe thử ngay**.
+        - **Bước 3:** ưng thì **✅ Dùng giọng này** (đọc lại video, giọng thành mặc định cho các video sau).
+        - **😕 Vẫn chưa ưng** → **Trả lời** tin đó bằng mô tả giọng (vd *giọng ông cụ miền Bắc, khàn, chậm rãi như kể
+          chuyện cho cháu*; lời ngắn như *trầm hơn nữa, khàn* áp ngay, miễn phí), hoặc bằng **file ghi âm giọng mẫu**
+          (người nói đã đồng ý) — hệ thống sao chép giọng đó (chạy trên VPS, miễn phí; xem `/giongmau`).
+        Mọi giọng đều đọc theo **khuôn đọc** (từng vế 6–8 âm tiết, ngắt đều, 2 câu đầu chậm, -16 LUFS); chỉnh khuôn chung
+        bằng `/giongdoc`. 6 phương án sửa được trong `config.yaml` → `topics.loiday.voice_options`.
      4. **🎵 Nhạc nền** (nghe giọng + nhạc đúng như video): **🎵 Bài khác**, **📚 Chọn trong thư viện**, **🔇 Không
         nhạc**, **📤 Tải bài mới** (gửi file mp3 trả lời tin đó → bot ghép thử ngay), hoặc **✍️ Mô tả nhạc** →
         **Trả lời** bằng mô tả, vd *piano chậm sâu lắng, nhỏ hơn* — bot chọn bài hợp nhất **trong thư viện nhạc của
@@ -457,7 +459,7 @@ Mỗi lần bạn bấm **Duyệt kịch bản**, hệ thống cập nhật mộ
 | `/font` | Xem/đổi font chữ đầu video, phụ đề, câu kết (ảnh minh hoạ); `/font ket pacifico` đặt nhanh |
 | `/nhanvat` | 6 nhân vật cố định: ảnh mẫu, ngoại hình, cách nói (Trả lời thẻ để sửa) |
 | `/giong` | Nghe/đổi giọng từng nhân vật; `/giong Ông pitch -10 rate -5` hoặc `/giong Bé Na cao hơn` để nhập cao độ/tốc độ |
-| `/giongdoc` | Khuôn đọc của chủ đề 3 Lời răn dạy: **🔊 Nghe thử khuôn đọc** (2 câu mẫu), chỉnh nhanh cao độ, tốc độ, độ dài ngắt; `/giongdoc pitch -12 rate -18 ngat 1.2`, `/giongdoc macdinh` |
+| `/giongdoc` | Giọng đọc chủ đề 3 Lời răn dạy: **🎛 Phương án giọng** (6 giọng, chỉnh tốc độ / độ lớn / độ trầm / độ khàn / nhấn giọng / ngắt nghỉ, nghe thử, dùng); **🔊 Nghe thử khuôn đọc** (2 câu mẫu), chỉnh nhanh cao độ, tốc độ, độ dài ngắt; `/giongdoc pitch -12 rate -18 ngat 1.2`, `/giongdoc macdinh` |
 | `/giongmau` | **Giọng mẫu** cho chủ đề 3: trả lời tin này bằng file ghi âm / tin nhắn thoại (10–60 giây, phòng yên tĩnh) → bấm **✅ Tôi xác nhận** (người nói là bạn hoặc đã đồng ý) → video đọc bằng đúng giọng đó, giữ nhịp và chỗ ngắt của người nói. Cũng có thể trả lời tin **bước giọng đọc** bằng file mẫu |
 | `/themnv Tên - vai` | Thêm nhân vật mới (vd `/themnv Cô Lan - cô giáo`); hoặc gửi ảnh chú thích `Tên - vai` → ➕ Nhân vật mới |
 | 📷 Gửi ảnh + chú thích | Ảnh mẫu cho một nhân vật, chú thích là tên, vd `Ông`, `Bé Na` |
