@@ -129,7 +129,7 @@ Xây agent tự động cho kênh TikTok ngách **tuổi thơ, kỷ niệm gia �
 ### 📌 Tóm tắt thay đổi hôm nay (21/12/2026, tối) — Lời răn dạy đọc bằng giọng Google Chirp 3 HD; 🧭 tiến độ 7 bước
 - **Yêu cầu:** chủ đề 3 thôi dùng giọng AI Microsoft, chuyển sang Google Cloud; các phương án giọng theo Google; sau khi duyệt giọng hiện các bước tiếp theo, bước nào xong, bước nào còn phải làm.
 - **Đã chọn:** giọng **Chirp 3 HD** (giọng Google tự nhiên nhất, $30/1 triệu ký tự, **1 triệu ký tự/tháng miễn phí** ≈ 1.000 video 60 giây); **chỉ chủ đề 3** (chủ đề 1, 2 vẫn edge-tts); **chỉ Google** — lỗi thì báo + 🔄 Thử lại, không tự quay về Microsoft; xác thực bằng **khoá API** `GOOGLE_TTS_API_KEY`.
-- **Đã làm (nhánh `feat/google-tts-loiday`):**
+- **Đã làm (PR #57):**
   - `tiktok_agent/googletts.py`: gọi REST `text:synthesize` (WAV 24 kHz), khoá gửi trong header (không nằm trên URL/log). Google lỗi tạm thời (429, 5xx, mất mạng) → chờ 3/10/30/60/120s rồi báo *Dịch vụ giọng Google đang trục trặc — đã đọc xong X/Y vế* + 🔄 Thử lại (giữ phần đã đọc). Google từ chối → báo ngay lý do tiếng Việt: khoá sai, chưa bật thanh toán, chưa bật API, khoá bị giới hạn, giọng không có. Giọng không nhận `speakingRate` → tự gửi lại không có (khuôn tự canh tốc độ).
   - Khuôn đọc: đọc từng vế bằng Google; Chirp 3 HD không có nút cao độ nên **độ trầm, vế đầu câu cao hơn (+8/+16 Hz theo nhấn giọng), cao độ `/giongdoc`** đều chỉnh sau khi đọc. Tốc độ, ngắt, khàn, độ lớn như cũ.
   - **6 phương án giọng mới** (sửa trong `config.yaml` → `loiday.voice_options`): 👴 Ông cụ từng trải = Algenib · 👨 Người cha trầm ấm = Charon · 🎙 Phát thanh viên đêm khuya = Rasalgethi · 👩 Người mẹ dịu dàng = Vindemiatrix · 👵 Bà kể chuyện = Gacrux · 🧑 Người anh tâm tình = Achird, mỗi giọng kèm mức lớp sẵn. Giọng mặc định: **Charon**.
@@ -141,9 +141,21 @@ Xây agent tự động cho kênh TikTok ngách **tuổi thơ, kỷ niệm gia �
 - **Kiểm thử:** thêm `tests/test_giong_google.py` (44 kiểm tra, giả lập máy chủ Google): yêu cầu đúng (giọng, WAV, speakingRate, khoá trong header), thời lượng/ngắt/âm lượng đúng khuôn, lớp trầm/nhấn/cao độ, 6 phương án, chuyển giọng cũ, đếm ký tự, lỗi 503 → chờ → X/Y vế → 🔄 Thử lại chỉ đọc phần thiếu, lỗi 403/400/thiếu khoá, tiến độ 7 bước. Sửa các bộ test cũ theo giọng Google.
 - **Chưa thử với Google thật** (chưa có khoá): cần tạo khoá theo HUONG_DAN 3.4 rồi nghe thử trên VPS.
 
-### 📌 Tóm tắt thay đổi hôm nay (21/12/2026, chiều) — Giọng Microsoft (edge-tts) lỗi từng đợt: không mất lượt đọc
+- **Trạng thái cuối ngày 21/12:**
+  - **Đã merge** vào `main`: PR #54 (🎛 phương án giọng + sửa lỗi khuôn xoá cao độ / tốc độ đã chọn), PR #55 (edge-tts lỗi từng đợt) và **PR #57 (chủ đề 3 đọc bằng giọng Google Chirp 3 HD + 🧭 tiến độ 7 bước)**. 6 bộ test đều đạt trong Docker: `test_giong_google` 44, `test_khuondoc` 52, `test_sua_loi_doc` 14, `test_giong_mau` 29, `test_phuong_an_giong` 58, `test_edge_tung_dot` 19 kiểm tra — chạy với máy chủ giọng giả lập (máy dev không gọi Google / Microsoft thật).
+  - **Chưa có khoá Google, chưa xác nhận VPS đã lên bản mới:** tạo khoá theo `HUONG_DAN.md` mục 3.4 rồi chạy lệnh cập nhật đầu file (dán khoá khi được hỏi). `config.yaml` có thay đổi: nếu lệnh báo lỗi, chạy `git checkout config.yaml` rồi chạy lại. Chưa có khoá thì bước giọng đọc chủ đề 3 báo thiếu khoá (không đọc bằng Microsoft thay).
+  - Video đang dở với giọng Microsoft tự chuyển sang giọng Google tương ứng: mở lại bước giọng đọc của video (🎛 Phương án giọng → ✅ Dùng giọng này, hoặc trả lời tin giọng đọc).
+- **Cần thử thật trên Telegram:**
+  - **Giọng Google (ưu tiên):** `/giongdoc` → 🔊 Nghe thử khuôn đọc; 🎛 nghe 6 phương án, chỉnh 2–3 lớp rồi nghe lại. Báo lại nếu giọng đọc tiếng Việt chưa chuẩn, mức **khàn** / **nhấn mạnh** / **trầm** quá ít hoặc quá nhiều, hoặc Google báo lỗi (chép nguyên tin lỗi).
+  - **🧭 Tiến độ:** làm trọn 1 video `/kichban 3`, xem bảng tiến độ sau mỗi lần duyệt có đúng bước đã xong / đang chờ không.
+  - Theo dõi dòng *☁️ Google TTS tháng này* trong `/giongdoc` hoặc `/chiphi` (miễn phí 1 triệu ký tự/tháng); nên đặt cảnh báo ngân sách trên Google Cloud.
+  - **Chủ đề 1, 2 (vẫn Microsoft):** khi Microsoft lỗi từng đợt, bot phải chờ rồi báo kèm **🔄 Thử lại**, không có "handler error".
+  - Mô tả giọng bằng lời: lời ngắn (*giọng nữ, chậm hơn*, *trầm hơn nữa, khàn*) đổi ngay; mô tả dài cần Claude (có duyệt ngân sách).
+  - Các mục còn treo từ 14/12: giọng mẫu `/giongmau` với mô hình thật, ElevenLabs (tuỳ chọn), karaoke từng chữ chưa làm.
+
+### 📌 Tóm tắt thay đổi 21/12/2026 (chiều) — Giọng Microsoft (edge-tts) lỗi từng đợt: không mất lượt đọc
 - **Vấn đề:** edge-tts báo `ConnectionClosedBeforeAudio` (Microsoft đóng kết nối, mã 1006) **từng đợt**: thử 25 lần liên tiếp, có lúc 2 lần đầu lỗi, có lúc chạy hết. Bot chờ ~2.5 phút rồi báo "handler error" và mất cả lượt đọc.
-- **Đã làm (nhánh `fix/edge-tts-tung-dot`):**
+- **Đã làm (PR #55):**
   - Nâng **edge-tts lên 7.4.2** (API không đổi; bản mới có sẵn lỗi `ConnectionClosedBeforeAudio` và tự thử lại ngắn). Cần dựng lại image worker.
   - **Chờ rồi thử lại** khi Microsoft lỗi: 3s, 10s, 30s, 60s, 120s (tổng ~4 phút); giãn **0.3s** giữa các lần gọi. Áp cho cả 3 chủ đề.
   - **Mỗi câu chỉ gọi edge-tts 1 lần** rồi cắt vế theo mốc từng chữ (thay vì 1 lần/vế): ít lần gọi hơn 2–3 lần. Vế đầu câu vẫn được nâng giọng như cũ; muốn quay lại cách cũ: `config.yaml` → `loiday.style.edge.request: phrase`.
@@ -151,10 +163,10 @@ Xây agent tự động cho kênh TikTok ngách **tuổi thơ, kỷ niệm gia �
   - **Hết 4 phút vẫn lỗi:** không còn "handler error". Bot báo *⚠️ Dịch vụ giọng Microsoft đang trục trặc tạm thời — đã đọc xong X/Y vế, bấm 🔄 Thử lại sau vài phút (bot giữ phần đã đọc)*, kèm nút **🔄 Thử lại** chạy lại đúng bước đang làm (giọng đọc, nghe thử, ghép video).
 - **Kiểm thử:** thêm `tests/test_edge_tung_dot.py` (25 kiểm tra): giả lập lỗi 1006 ở câu thứ N → báo X/Y vế, gọi lại chỉ đọc phần thiếu, kết quả giống hệt đọc một lượt; thời gian chờ đúng 3/10/30/60/120s; nút 🔄 Thử lại. Các bộ test cũ chạy lại trong Docker với edge-tts 7.4.2.
 
-### 📌 Tóm tắt thay đổi hôm nay (21/12/2026) — 🎛 Phương án giọng cho Lời răn dạy: 6 giọng, chỉnh từng lớp, nghe thử
+### 📌 Tóm tắt thay đổi 21/12/2026 (sáng) — 🎛 Phương án giọng cho Lời răn dạy: 6 giọng, chỉnh từng lớp, nghe thử
 - **Yêu cầu của chủ kênh:** nhập mô tả giọng nhưng âm thanh gần như không đổi. Muốn có 5–6 phương án giọng, mỗi phương án chỉnh được tốc độ, độ lớn, độ trầm, độ khàn, nhấn giọng…; chọn xong vài lớp thì nghe thử để duyệt; vẫn chưa ưng mới tới mô tả bằng lời hoặc gửi file giọng mẫu.
 - **Nguyên nhân giọng "không đổi":** khuôn đọc tự kéo mọi giọng nam Nam Minh về cao độ 108 Hz và kéo mọi tốc độ về 4.2 âm tiết/giây, nên đổi cao độ / tốc độ (theo mô tả, theo 🎙 Giọng khác hay `/giongdoc`) bị khuôn **xoá mất**; mô tả không có Gemini chỉ đổi được đúng 2 thứ đó. Đã sửa: khuôn giữ cao độ và tốc độ bạn chọn (giọng mặc định lệch thì vẫn được kéo về khuôn).
-- **Đã làm (nhánh `feat/phuong-an-giong`):**
+- **Đã làm (PR #54):**
   - Nút **🎛 Phương án giọng** ở bước giọng đọc (và trong `/giongdoc`): **bước 1** chọn 1 trong 6 phương án — 👴 Ông cụ từng trải, 👨 Người cha trầm ấm, 🎙 Phát thanh viên đêm khuya, 👩 Người mẹ dịu dàng, 👵 Bà kể chuyện, 🧑 Người anh tâm tình (+ các giọng mẫu đã có) → bot đọc thử ngay 2 câu đầu của video.
   - **Bước 2** ngay trên tin nghe thử có 6 hàng lớp, ✅ là mức đang chọn: ⏩ tốc độ (chậm / vừa / nhanh) · 🔊 độ lớn (nhỏ nhẹ / vừa / to rõ) · 🎚 độ trầm (cao / vừa / trầm / rất trầm) · 🪵 độ khàn (trong / hơi khàn / khàn) · 💥 nhấn giọng (đều đều / vừa / nhấn mạnh) · ⏸ ngắt nghỉ (ngắn / vừa / dài). Bấm mức nào nút đổi ngay; chỉnh 2–3 lớp thì nút hiện **🔊 Nghe thử ngay (đã chỉnh N lớp)**.
   - **Bước 3** 🔊 nghe lại → **✅ Dùng giọng này**: đọc lại lời video, giọng thành mặc định cho các video sau. **😕 Vẫn chưa ưng** → mới hiện 2 cách: mô tả bằng lời (trả lời tin) hoặc gửi file giọng mẫu.
@@ -563,7 +575,7 @@ Xây agent tự động cho kênh TikTok ngách **tuổi thơ, kỷ niệm gia �
 ## 📋 Các bước cần cấu hình tiếp
 
 1. **Tạo khoá Google Text-to-Speech** theo `HUONG_DAN.md` mục 3.4 (tạo dự án → bật thanh toán → bật Cloud Text-to-Speech API → tạo khoá, giới hạn cho Text-to-Speech).
-   **Cập nhật VPS** sau khi PR giọng Google merge (lệnh đầu file; dán khoá khi được hỏi *Google Cloud Text-to-Speech API key*) → `/trangthai` phải thấy **🔖 Phiên bản: 21/12/2026 · Lời răn dạy đọc bằng giọng Google Chirp 3 HD; 🧭 tiến độ 7 bước sau mỗi lần duyệt** → `/giongdoc` thấy dòng *☁️ Google TTS tháng này* không còn cảnh báo thiếu khoá. Kiểm tra `.env` có `GEMINI_API_KEY` để tạo ảnh nền.
+   **Cập nhật VPS** lên bản có PR #57 (lệnh đầu file; dán khoá khi được hỏi *Google Cloud Text-to-Speech API key*) → `/trangthai` phải thấy **🔖 Phiên bản: 21/12/2026 · Lời răn dạy đọc bằng giọng Google Chirp 3 HD; 🧭 tiến độ 7 bước sau mỗi lần duyệt** → `/giongdoc` thấy dòng *☁️ Google TTS tháng này* không còn cảnh báo thiếu khoá. Kiểm tra `.env` có `GEMINI_API_KEY` để tạo ảnh nền.
 2. `/giongdoc` → **🎛 Phương án giọng** → nghe thử 6 giọng Google, chỉnh 2–3 lớp → 🔊 nghe lại → **✅ Dùng giọng này**. Làm 1 video `/kichban 3` và xem **🧭 Tiến độ** sau mỗi lần duyệt.
 3. `/giongmau` → gửi file giọng mẫu (người nói đã đồng ý) → **✅ Tôi xác nhận** → nghe thử; giọng mẫu thành giọng đọc mặc định chủ đề 3.
 4. `/giongdoc` → **🔊 Nghe thử khuôn đọc** → chỉnh độ dài ngắt (và cao độ / tốc độ nếu dùng giọng máy).
