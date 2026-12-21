@@ -1,6 +1,6 @@
 # Tiến độ dự án — TikTok Content Agent
 
-_Cập nhật: 21/12/2026_
+_Cập nhật: 21/12/2026 (chiều)_
 
 ## 🔄 Lệnh cập nhật VPS (sao chép và dán vào Termius)
 
@@ -125,6 +125,16 @@ Xây agent tự động cho kênh TikTok ngách **tuổi thơ, kỷ niệm gia �
 - Nếu edge-tts lỗi lúc tạo bản nghe thử: vẫn duyệt được kịch bản bằng chữ, giọng đọc sẽ tạo lại lúc ghép video
 - **`/kehoach` hỏi chọn nhân vật bằng ảnh trước:** chưa có ảnh nhân vật → bot hướng dẫn gửi ảnh (chú thích tên – vai) hoặc bấm "✨ Để AI tự tạo nhân vật"; đã có ảnh → lập kế hoạch với đúng các nhân vật đó
 - Đã kiểm thử trong Docker (căn thời gian, phụ đề, bản nghe thử, đổi nhạc/giọng, dùng lại giọng đã duyệt khi ghép) và thử edge-tts thật với giọng tiếng Việt
+
+### 📌 Tóm tắt thay đổi hôm nay (21/12/2026, chiều) — Giọng Microsoft (edge-tts) lỗi từng đợt: không mất lượt đọc
+- **Vấn đề:** edge-tts báo `ConnectionClosedBeforeAudio` (Microsoft đóng kết nối, mã 1006) **từng đợt**: thử 25 lần liên tiếp, có lúc 2 lần đầu lỗi, có lúc chạy hết. Bot chờ ~2.5 phút rồi báo "handler error" và mất cả lượt đọc.
+- **Đã làm (nhánh `fix/edge-tts-tung-dot`):**
+  - Nâng **edge-tts lên 7.4.2** (API không đổi; bản mới có sẵn lỗi `ConnectionClosedBeforeAudio` và tự thử lại ngắn). Cần dựng lại image worker.
+  - **Chờ rồi thử lại** khi Microsoft lỗi: 3s, 10s, 30s, 60s, 120s (tổng ~4 phút); giãn **0.3s** giữa các lần gọi. Áp cho cả 3 chủ đề.
+  - **Mỗi câu chỉ gọi edge-tts 1 lần** rồi cắt vế theo mốc từng chữ (thay vì 1 lần/vế): ít lần gọi hơn 2–3 lần. Vế đầu câu vẫn được nâng giọng như cũ; muốn quay lại cách cũ: `config.yaml` → `loiday.style.edge.request: phrase`.
+  - **Giữ phần đã đọc:** mỗi lần gọi được lưu trong thư mục âm thanh của video; thử lại chỉ đọc phần còn thiếu. Đổi lớp không làm đổi chữ (khàn, độ lớn, độ trầm…) hoặc sửa 1 câu cũng chỉ gọi lại những gì cần.
+  - **Hết 4 phút vẫn lỗi:** không còn "handler error". Bot báo *⚠️ Dịch vụ giọng Microsoft đang trục trặc tạm thời — đã đọc xong X/Y vế, bấm 🔄 Thử lại sau vài phút (bot giữ phần đã đọc)*, kèm nút **🔄 Thử lại** chạy lại đúng bước đang làm (giọng đọc, nghe thử, ghép video).
+- **Kiểm thử:** thêm `tests/test_edge_tung_dot.py` (25 kiểm tra): giả lập lỗi 1006 ở câu thứ N → báo X/Y vế, gọi lại chỉ đọc phần thiếu, kết quả giống hệt đọc một lượt; thời gian chờ đúng 3/10/30/60/120s; nút 🔄 Thử lại. Các bộ test cũ chạy lại trong Docker với edge-tts 7.4.2.
 
 ### 📌 Tóm tắt thay đổi hôm nay (21/12/2026) — 🎛 Phương án giọng cho Lời răn dạy: 6 giọng, chỉnh từng lớp, nghe thử
 - **Yêu cầu của chủ kênh:** nhập mô tả giọng nhưng âm thanh gần như không đổi. Muốn có 5–6 phương án giọng, mỗi phương án chỉnh được tốc độ, độ lớn, độ trầm, độ khàn, nhấn giọng…; chọn xong vài lớp thì nghe thử để duyệt; vẫn chưa ưng mới tới mô tả bằng lời hoặc gửi file giọng mẫu.
@@ -536,7 +546,7 @@ Xây agent tự động cho kênh TikTok ngách **tuổi thơ, kỷ niệm gia �
 
 ## 📋 Các bước cần cấu hình tiếp
 
-1. **Cập nhật VPS** sau khi PR phương án giọng merge (lệnh đầu file; nếu chưa cập nhật bản giọng mẫu thì lần này lâu hơn vì dựng lại worker) → `/trangthai` phải thấy **🔖 Phiên bản: 21/12/2026 · phương án giọng cho Lời răn dạy (🎛 6 giọng + chỉnh lớp)**. Kiểm tra `.env` trên VPS có `GEMINI_API_KEY` để dùng ảnh nền và giọng AI theo mô tả.
+1. **Cập nhật VPS** sau khi PR sửa lỗi edge-tts merge (lệnh đầu file; dựng lại worker vì nâng edge-tts lên 7.4.2) → `/trangthai` phải thấy **🔖 Phiên bản: 21/12/2026 · giọng Microsoft lỗi từng đợt: giữ phần đã đọc, 🔄 Thử lại**. Kiểm tra `.env` trên VPS có `GEMINI_API_KEY` để dùng ảnh nền và giọng AI theo mô tả.
 2. `/giongdoc` → **🎛 Phương án giọng** → nghe thử từng phương án, chỉnh 2–3 lớp → 🔊 nghe lại → **✅ Dùng giọng này**.
 3. `/giongmau` → gửi file giọng mẫu (người nói đã đồng ý) → **✅ Tôi xác nhận** → nghe thử; giọng mẫu thành giọng đọc mặc định chủ đề 3.
 4. `/giongdoc` → **🔊 Nghe thử khuôn đọc** → chỉnh độ dài ngắt (và cao độ / tốc độ nếu dùng giọng máy).

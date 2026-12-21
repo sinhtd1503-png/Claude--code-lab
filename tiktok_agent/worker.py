@@ -12,6 +12,7 @@ Run:  uvicorn tiktok_agent.worker:app --host 0.0.0.0 --port 8000
 """
 from __future__ import annotations
 
+import contextvars
 import datetime as dt
 import html
 import json
@@ -2002,7 +2003,7 @@ def wisdom_voice_step(cid: int, preset=None, music=None, text=None, draft=False)
         voice, note = describe_voice(text, cur, {"action": "wvoice", "id": cid, "text": text})
     try:
         prepare_wisdom_audio(cid, voice=voice)
-    except BudgetNeeded:
+    except (BudgetNeeded, video.TTSUnavailable):  # edge-tts down: retrying the old voice would only wait again
         raise
     except Exception as e:  # e.g. the Gemini TTS model is unavailable: keep the previous voice, say why
         log.warning("Giọng đọc #%s lỗi: %s", cid, e)
@@ -2184,7 +2185,7 @@ def voice_try(cid: int) -> dict:
                          kb([("↩️ Phương án khác", f"vo:{cid}")])))
     root = DATA / "audio" / "phuongan"
     d = root / f"try_{now_ts()}_{secrets.token_hex(2)}"
-    meta = khuondoc.read(lines, resolve_voice(v), d, wstyle(), wtweaks(),
+    meta = khuondoc.read(lines, resolve_voice(v), d, wstyle(), wtweaks(), cache=DATA / "audio" / "tts_cache",
                          model=wcfg().get("tts_model") or "gemini-2.5-flash-preview-tts")
     if svc:
         with LOCK:
@@ -2349,7 +2350,7 @@ def khuon_sample() -> dict:
             BUDGET.ensure(svc, usd, "Nghe thử khuôn đọc (2 câu mẫu).", resume={"action": "kdsample"})
     root = DATA / "audio" / "khuondoc"
     d = root / f"sample_{now_ts()}_{secrets.token_hex(2)}"
-    meta = khuondoc.read(lines, resolve_voice(voice), d, st, wtweaks(),
+    meta = khuondoc.read(lines, resolve_voice(voice), d, st, wtweaks(), cache=DATA / "audio" / "tts_cache",
                          model=wcfg().get("tts_model") or "gemini-2.5-flash-preview-tts")
     if svc:
         with LOCK:
@@ -4447,7 +4448,7 @@ def publish_status(cid: int) -> dict:
 
 # ====================================================================== commands
 
-APP_VERSION = "21/12/2026 · phương án giọng cho Lời răn dạy (🎛 6 giọng + chỉnh lớp)"
+APP_VERSION = "21/12/2026 · giọng Microsoft lỗi từng đợt: giữ phần đã đọc, 🔄 Thử lại"
 
 
 def status_text() -> str:
@@ -4602,11 +4603,44 @@ def _tg_guard(body: dict) -> dict | None:
     return None
 
 
+CURRENT_STEP: contextvars.ContextVar[dict | None] = contextvars.ContextVar("current_step", default=None)
+RETRY_KEY = "retry_steps"   # {"next": n, "items": {n: the /continue step to run again}}
+
+
+def tts_down_msg(e: "video.TTSUnavailable") -> dict:
+    """edge-tts still failing after ~4 minutes of backoff: say so plainly, keep what was read, offer the same step
+    again (the phrases already read are cached, so a retry only asks for the rest)."""
+    step = CURRENT_STEP.get()
+    done = (f" — đã đọc xong <b>{e.done}/{e.total}</b> vế" if e.total else "")
+    text = ("⚠️ Dịch vụ giọng Microsoft đang trục trặc tạm thời" + done + ", bấm <b>🔄 Thử lại</b> sau vài phút "
+            "(bot giữ phần đã đọc).")
+    if not step:
+        return msg(text.replace("bấm <b>🔄 Thử lại</b>", "bấm lại nút vừa rồi"))
+    with LOCK:
+        kv = DB_.kv_get(RETRY_KEY) or {}
+        n = int(kv.get("next", 1))
+        items = {k: v for k, v in (kv.get("items") or {}).items() if int(k) > n - 20}
+        items[str(n)] = step
+        DB_.kv_set(RETRY_KEY, {"next": n + 1, "items": items})
+    return msg(text, kb([("🔄 Thử lại", f"rt:{n}")]))
+
+
+def retry_step(n: int, mid: int | None) -> dict:
+    with LOCK:
+        step = ((DB_.kv_get(RETRY_KEY) or {}).get("items") or {}).get(str(n))
+    if not step:
+        return reply(clear_buttons(mid), msg("Bước này không còn để thử lại."))
+    return reply(clear_buttons(mid), msg("⏳ Đang thử lại (chỉ đọc phần còn thiếu)…"), next_step=step)
+
+
 def _safe(fn, *args) -> dict:
     try:
         return fn(*args)
     except BudgetNeeded as b:
         return reply(budget_msg(b.request))
+    except video.TTSUnavailable as e:
+        log.warning("edge-tts không phản hồi sau khi chờ: %s (%s/%s vế)", e.cause, e.done, e.total)
+        return reply(tts_down_msg(e))
     except HTTPException:
         raise
     except Exception as e:
@@ -4736,6 +4770,7 @@ def tg_button(body: dict = BODY, x_worker_token: str = TOKEN) -> dict:
         "vu": lambda: use_voice_draft(n, mid),
         "vz": lambda: reply(voice_fallback_msg(n)),
         "vs": lambda: samples_cmd(),
+        "rt": lambda: retry_step(n, mid),
         "gk": lambda: consent_sample(n, mid),
         "gn": lambda: delete_sample(n, mid, cancelled=True),
         "gu": lambda: use_sample(n, mid),
@@ -4915,6 +4950,7 @@ def scheduled_daily(body: dict = BODY, x_worker_token: str = TOKEN) -> dict:
 @app.post("/continue")
 def cont(body: dict = BODY, x_worker_token: str = TOKEN) -> dict:
     _auth(x_worker_token)
+    CURRENT_STEP.set({k: v for k, v in body.items() if k not in ("secret", "token")})
     action, n = body.get("action"), body.get("id")
     if action == "render":
         return _safe(do_render, int(n))

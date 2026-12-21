@@ -264,6 +264,8 @@ topics:
         intro_rate_pct: -25         # 2 câu đầu
         rate_pct: -15               # phần còn lại
         head_pitch_up_hz: 8
+        request: sentence           # 1 lần gọi edge-tts / câu, cắt vế theo mốc từng chữ (ít lần gọi hơn 2–3 lần);
+                                    # "phrase" = gọi riêng từng vế như trước
       timbre: "trầm ấm, sát micro"  # hậu kỳ: highpass 70Hz, +3dB ở 150Hz, -2dB quanh 3–5kHz, lowpass 9kHz, nén nhẹ 3:1
       loudness_lufs: -16
       lra: 3
