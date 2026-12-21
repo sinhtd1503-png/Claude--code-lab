@@ -33,10 +33,10 @@ from fastapi.responses import FileResponse, HTMLResponse
 
 import hashlib
 
-from . import audio, content, dialogue, fonts, gdrive, khuondoc, scraper, series, video, voiceclone, wisdom
+from . import audio, content, dialogue, fonts, gdrive, googletts, khuondoc, scraper, series, video, voiceclone, wisdom
 from .ai_video import AIAuthError, AIBudgetExceeded, AIPolicyError, AIQuotaError, AIVideoSource
 from .budget import LABELS, Budget, BudgetNeeded
-from .cast import Cast, bible_characters, deaccent, norm_pitch, norm_rate, norm_voice, parse_edit, parse_voice
+from .cast import Cast, bible_characters, deaccent, parse_edit, parse_voice
 from .config import load_settings
 from .db import DB
 from .manual_clips import ManualClipSource
@@ -1518,7 +1518,7 @@ def image_review_msg(cid: int, note: str = "") -> dict:
     img = DATA / ws["image"] if ws.get("image") else None
     if not (img and img.is_file()):
         return manual_image_msg(cid, note)
-    cap = (f"🖼 <b>#{cid} · Bước 2/5 – duyệt ảnh nền</b> [ANH:{cid}]\nNguồn: {esc(ws.get('image_source', ''))}"
+    cap = (f"🖼 <b>#{cid} · Bước 2/7 – duyệt ảnh nền</b> [ANH:{cid}]\nNguồn: {esc(ws.get('image_source', ''))}"
            + (f"\n{note}" if note else "")
            + "\n\nKhông ưng thì:\n• <b>🔄 Ảnh khác</b>;\n• <b>✍️ Tự tạo</b>: lấy prompt để tạo trên Flow/Gemini;\n"
              "• <b>Trả lời</b> tin này bằng <b>ảnh của bạn</b>;\n• hoặc <b>Trả lời</b> bằng chữ <b>mô tả ảnh</b> muốn có, vd "
@@ -1601,7 +1601,8 @@ def approve_wisdom_image(cid: int, mid: int | None) -> dict:
         if not (item["script"].get("wisdom") or {}).get("image"):
             return reply(msg("Chưa có ảnh nền. Trả lời tin ảnh nền bằng một ảnh, hoặc bấm 🔄."))
         DB_.update_content(cid, status="font_review")
-    return reply(clear_buttons(mid), msg(f"✅ Đã duyệt ảnh nền #{cid}."), wisdom_font_msg(cid))
+    return reply(clear_buttons(mid), msg(f"✅ Đã duyệt ảnh nền #{cid}.\n\n{progress_text(cid, 'font_review')}"),
+                 wisdom_font_msg(cid))
 
 
 def wisdom_style() -> dict:
@@ -1634,7 +1635,7 @@ def wisdom_font_msg(cid: int, note: str = "") -> dict:
     first = sc["scenes"][0]["narration"] if sc.get("scenes") else fonts.SAMPLE["subtitle"]
     words = first.split()
     texts = {"cover": thumb_text(sc), "subtitle": " ".join(words[:7]), "ending": closing_line(sc)}
-    cap = (f"🔤 <b>#{cid} · Bước 3/5 – duyệt chữ & phụ đề</b> [CHU:{cid}]\n"
+    cap = (f"🔤 <b>#{cid} · Bước 3/7 – duyệt chữ & phụ đề</b> [CHU:{cid}]\n"
            + "\n".join(f"• {fonts.ROLE_LABEL[r]}: <b>{esc(fonts.CATALOG[st['fonts'][r]]['label'])}</b>" for r in fonts.ROLES)
            + f"\n• Kiểu phụ đề: <b>{esc(fonts.sub_label(st['sub']))}</b>"
            + (f"\n{note}" if note else "")
@@ -1752,13 +1753,24 @@ def _wvoice(p: dict) -> dict:
         out["tone"] = khuondoc.tone(p["tone"])
     if (p or {}).get("option"):
         out["option"] = str(p["option"])
+        if not (p or {}).get("engine"):  # a Microsoft voice from an option: that option's Google voice now
+            opt = next((o for o in (wcfg().get("voice_options") or VOICE_OPTIONS)
+                        if (o.get("key") or o.get("label")) == out["option"] and o.get("engine") == "google"), None)
+            if opt:
+                out["name"] = _wvoice_base(opt)["name"]
     return out
 
 
 def _wvoice_base(p: dict) -> dict:
-    """A voice spec in canonical form: edge-tts {voice, pitch, rate}, Gemini {engine, name, style} or
+    """A voice spec in canonical form: Google Chirp 3 HD {engine: google, name}, Gemini {engine, name, style} or
     ElevenLabs {engine, voice_id, style} (style = the voice description; empty = the template's voice_en) or
-    a sample voice {engine: clone, id} (giọng mẫu, see /giongmau)."""
+    a sample voice {engine: clone, id} (giọng mẫu, see /giongmau). Topic 3 no longer reads with Microsoft (edge-tts):
+    an old edge-tts spec {voice, pitch, rate} becomes the Google voice of the same gender."""
+    if (p or {}).get("engine") == "google" or not (p or {}).get("engine"):
+        name = (p or {}).get("name")
+        if not (p or {}).get("engine"):
+            name = "Vindemiatrix" if "HoaiMy" in str((p or {}).get("voice") or "") else googletts.DEFAULT
+        return {"engine": "google", "name": name if name in wisdom.GEMINI_VOICES else googletts.DEFAULT}
     if (p or {}).get("engine") == "clone":
         return {"engine": "clone", "id": str(p.get("id") or "")}
     if (p or {}).get("engine") == "elevenlabs":
@@ -1768,8 +1780,7 @@ def _wvoice_base(p: dict) -> dict:
     if (p or {}).get("engine") == "gemini":
         name = p.get("name") if p.get("name") in wisdom.GEMINI_VOICES else "Charon"
         return {"engine": "gemini", "name": name, "style": " ".join(str(p.get("style") or "").split())}
-    p = p or {}
-    return {"voice": norm_voice(p.get("voice")), "pitch": norm_pitch(p.get("pitch")), "rate": norm_rate(p.get("rate"))}
+    return {"engine": "google", "name": googletts.DEFAULT}
 
 
 def gemini_ok() -> bool:
@@ -1790,10 +1801,10 @@ def engine_ok(v: dict) -> bool:
 def wisdom_voice_default() -> dict:
     with LOCK:
         kv = DB_.kv_get(WVOICE_KEY) or {}
-    base = wcfg().get("voice") or {"voice": "vi-VN-NamMinhNeural", "pitch": "-10Hz", "rate": "-12%"}
-    if kv.get("engine") in ("gemini", "elevenlabs", "clone") and engine_ok(kv):
-        return _wvoice(kv)
-    return _wvoice({**base, **{k: kv[k] for k in ("voice", "pitch", "rate", "tone", "option") if kv.get(k)}})
+    base = wcfg().get("voice") or {"engine": "google", "name": googletts.DEFAULT}
+    if kv and (not kv.get("engine") or kv.get("engine") == "google" or engine_ok(kv)):
+        return _wvoice(kv)  # (a Microsoft voice chosen before the switch → its Google counterpart)
+    return _wvoice(base)
 
 
 def wvoice_presets() -> list[tuple[str, dict]]:
@@ -1819,6 +1830,8 @@ def voice_label(v: dict) -> str:
     hit = next((lb for lb, pv in wvoice_presets() if pv == v and lb), None)
     if hit:
         return hit
+    if v.get("engine") == "google":
+        return f"Google – giọng {v['name']} ({wisdom.GEMINI_VOICES.get(v['name'], '')})"
     if v.get("engine") == "gemini":
         return f"AI Gemini – giọng {v['name']} ({wisdom.GEMINI_VOICES.get(v['name'], '')})"
     if v.get("engine") == "clone":
@@ -1894,7 +1907,7 @@ def voice_review_msg(cid: int, note: str = "") -> dict:
     sc = item["script"]
     a = sc.get("audio") or {}
     v = (sc.get("wisdom") or {}).get("voice") or wisdom_voice_default()
-    cap = (f"🎙 <b>#{cid} · Bước 4/5 – duyệt giọng đọc</b> [GIONGDOC:{cid}] ({a.get('total', 0):.0f}s, chỉ giọng – nhạc "
+    cap = (f"🎙 <b>#{cid} · Bước 4/7 – duyệt giọng đọc</b> [GIONGDOC:{cid}] ({a.get('total', 0):.0f}s, chỉ giọng – nhạc "
            f"duyệt ở bước sau)\n🗣 Giọng: <b>{esc(voice_label(v))}</b>\n" + (f"{note}\n" if note else "")
            + f"\nKhông ưng: bấm <b>🎛 Phương án giọng</b> → chọn 1 trong {len(wvoice_options())} phương án → chỉnh tốc độ, "
              "độ lớn, độ trầm, độ khàn, nhấn giọng, ngắt nghỉ → 🔊 nghe thử → duyệt. Vẫn chưa ưng mới cần mô tả giọng "
@@ -1952,33 +1965,32 @@ def parse_tone(text: str, cur: dict | None) -> tuple[dict, list[str]] | None:
     return (tone, notes) if notes else None
 
 
+GENDER_WORDS = ((r"giong\s*nu\b|\bnu\s*gioi\b|giong\s*phu\s*nu", "Vindemiatrix", "giọng nữ"),
+                (r"giong\s*nam\b|\bnam\s*gioi\b|giong\s*dan\s*ong", googletts.DEFAULT, "giọng nam"))
+
+
 def describe_voice(text: str, cur: dict, resume: dict) -> tuple[dict, str]:
     """The owner's words → a voice. Short requests about the layers / male-female are applied directly (free);
-    a description goes to Claude, which picks the base voice AND the level of every layer (Gemini TTS when there is a
-    key) — the layers are always applied, so the change is always heard."""
+    a description goes to Claude, which picks the Google Chirp 3 HD voice AND the level of every layer — the layers
+    are always applied, so the change is always heard."""
     quick = parse_tone(text, cur.get("tone"))
-    got = parse_voice(text, _wvoice_base(cur)) if not cur.get("engine") else None
-    if (quick or got) and len(text.split()) <= 6:
-        v = {**(got[0] if got else _wvoice_base(cur)), "tone": quick[0] if quick else cur.get("tone")}
-        if cur.get("option") and (not got or got[0].get("voice") == cur.get("voice")):
+    t = deaccent(str(text).lower())
+    gender = next(((name, what) for rx, name, what in GENDER_WORDS if re.search(rx, t)), None)
+    if (quick or gender) and len(text.split()) <= 6:
+        base = {"engine": "google", "name": gender[0]} if gender else _wvoice_base(cur)
+        v = {**base, "tone": quick[0] if quick else cur.get("tone")}
+        if cur.get("option") and not gender:
             v["option"] = cur["option"]
-        notes = (quick[1] if quick else []) + (got[1] if got else [])
-        return _wvoice(v), "✍️ <i>" + esc("; ".join(notes) or "giữ như cũ") + "</i>"
+        notes = ([gender[1]] if gender else []) + (quick[1] if quick else [])
+        return _wvoice(v), "✍️ <i>" + esc("; ".join(notes)) + "</i>"
     est = float(((S.raw.get("budget") or {}).get("services", {}).get("claude", {})).get("est_fix_usd", 0.03))
-    if gemini_ok():
-        with LOCK:
-            BUDGET.ensure("claude", est, "Thiết kế giọng đọc theo mô tả.", resume=resume)
-        pick = wisdom.design_voice(text, cur)
-        voice = {"engine": "gemini", "name": pick.name, "style": pick.style_en, "tone": pick.tone.model_dump()}
-    else:
-        with LOCK:
-            BUDGET.ensure("claude", est, "Chỉnh giọng đọc theo mô tả.", resume=resume)
-        pick = wisdom.voice_from_text(text, cur)
-        voice = {"voice": pick.voice, "pitch": norm_pitch(pick.pitch), "rate": norm_rate(pick.rate),
-                 "tone": pick.tone.model_dump()}
-    voice = _wvoice(voice)
+    with LOCK:
+        BUDGET.ensure("claude", est, "Chọn giọng đọc theo mô tả.", resume=resume)
+    pick = wisdom.design_google_voice(text, cur)
+    voice = _wvoice({"engine": "google", "name": pick.name, "tone": pick.tone.model_dump()})
     lv = khuondoc.tone_label(voice.get("tone"), only_changed=True)
-    return voice, f"✍️ <i>{esc(pick.note_vi)}</i>" + (f"\n🎛 {esc(lv)}" if lv else "")
+    return voice, (f"✍️ <i>{esc(pick.note_vi)}</i>\n🗣 {esc(voice_label({k: x for k, x in voice.items() if k != 'tone'}))}"
+                   + (f"\n🎛 {esc(lv)}" if lv else ""))
 
 
 def wisdom_voice_step(cid: int, preset=None, music=None, text=None, draft=False) -> dict:
@@ -2003,7 +2015,8 @@ def wisdom_voice_step(cid: int, preset=None, music=None, text=None, draft=False)
         voice, note = describe_voice(text, cur, {"action": "wvoice", "id": cid, "text": text})
     try:
         prepare_wisdom_audio(cid, voice=voice)
-    except (BudgetNeeded, video.TTSUnavailable):  # edge-tts down: retrying the old voice would only wait again
+    except (BudgetNeeded, video.TTSUnavailable, googletts.GoogleTTSError):  # TTS down / not set up: the old
+        # voice would fail the same way
         raise
     except Exception as e:  # e.g. the Gemini TTS model is unavailable: keep the previous voice, say why
         log.warning("Giọng đọc #%s lỗi: %s", cid, e)
@@ -2020,14 +2033,58 @@ def wisdom_voice_step(cid: int, preset=None, music=None, text=None, draft=False)
     return reply(voice_review_msg(cid, note))
 
 
+# ---------------------------------------------------------------- topic 3: where the video stands (✅ / 👉 / ⬜)
+
+WISDOM_STEPS = [  # (statuses while this step is the current one, step, what happens there, who acts)
+    (("script_review",), "📝 Kịch bản", "duyệt kịch bản", "owner"),
+    (("image_review",), "🖼 Ảnh nền", "duyệt ảnh nền", "owner"),
+    (("font_review",), "🔤 Chữ & phụ đề", "duyệt chữ & phụ đề", "owner"),
+    (("voice_review",), "🎙 Giọng đọc", "nghe rồi bấm ✅ Duyệt giọng đọc", "owner"),
+    (("music_review",), "🎵 Nhạc nền", "nghe giọng + nhạc rồi bấm ✅ Duyệt nhạc nền", "owner"),
+    (("rendering", "failed", "video_review"), "🎬 Video", "xem video rồi bấm ✅ Duyệt & đăng TikTok", "owner"),
+    (("publishing", "post_failed", "posted"), "📤 Đăng TikTok", "bot đăng video lên TikTok", "bot"),
+]
+
+
+def progress_text(cid: int, status: str | None = None) -> str:
+    """The 7 steps of a topic-3 video: ✅ done, 👉 waiting for the owner, ⏳ the bot is working, ⬜ still to do."""
+    if status is None:
+        with LOCK:
+            status = (DB_.get_content(cid) or {}).get("status") or ""
+    idx = next((i for i, st in enumerate(WISDOM_STEPS) if status in st[0]), 0)
+    if status == "posted":
+        idx = len(WISDOM_STEPS)
+    out = [f"🧭 <b>Tiến độ video #{cid}</b> · xong {idx}/{len(WISDOM_STEPS)} bước"]
+    for i, (_, name, todo, who) in enumerate(WISDOM_STEPS):
+        if i < idx:
+            out.append(f"✅ {i + 1}. {name}")
+            continue
+        if i > idx:
+            out.append(f"⬜ {i + 1}. {name}")
+            continue
+        if status == "rendering":
+            out.append(f"⏳ {i + 1}. <b>{name}</b> — bot đang dựng video (1–3 phút)")
+        elif status in ("failed", "post_failed"):
+            out.append(f"⚠️ {i + 1}. <b>{name}</b> — lỗi, xem tin báo lỗi để làm lại")
+        elif who == "bot" or status == "publishing":
+            out.append(f"⏳ {i + 1}. <b>{name}</b> — {todo}")
+        else:
+            out.append(f"👉 {i + 1}. <b>{name}</b> — bạn {todo}")
+    nxt = [WISDOM_STEPS[i][1] for i in range(idx + 1, len(WISDOM_STEPS))]
+    if nxt:
+        out.append("Còn lại sau bước này: " + " → ".join(nxt))
+    return "\n".join(out)
+
+
 def approve_wisdom_voice(cid: int, mid: int | None) -> dict:
     with LOCK:
         item = DB_.get_content(cid)
         if not item or item["status"] != "voice_review":
             return reply(clear_buttons(mid), msg(f"#{cid} không ở bước duyệt giọng đọc."))
         DB_.update_content(cid, status="music_review")
-    return reply(clear_buttons(mid), msg(f"✅ Đã duyệt giọng đọc #{cid}.\n🎵 <b>Bước 5/5 – nhạc nền:</b> đang ghép thử "
-                                         "giọng + nhạc…"), next_step={"action": "wmusicstep", "id": cid})
+    return reply(clear_buttons(mid), msg(f"✅ Đã duyệt giọng đọc #{cid}.\n\n{progress_text(cid, 'music_review')}\n\n"
+                                         "🎵 <b>Bước 5/7 – nhạc nền:</b> đang ghép thử giọng + nhạc… (bot gửi bản nghe "
+                                         "để bạn duyệt tiếp)"), next_step={"action": "wmusicstep", "id": cid})
 
 
 # ---------------------------------------------------------------- topic 3: phương án giọng (options + tone layers)
@@ -2035,23 +2092,20 @@ def approve_wisdom_voice(cid: int, mid: int | None) -> dict:
 # (khuondoc.LAYERS: speed, loudness, depth, rasp, stress, pauses), 3) 🔊 listen, ✅ use. Still not right → a
 # description in words, or a giọng mẫu file. cid 0 = no video (the default voice, from /giongdoc).
 
-NAM, NU = "vi-VN-NamMinhNeural", "vi-VN-HoaiMyNeural"
-VOICE_OPTIONS = [  # config topics.loiday.voice_options replaces these
-    {"key": "ongcu", "label": "👴 Ông cụ từng trải", "desc": "nam lớn tuổi, chậm rãi, trầm, hơi khàn, ngắt dài",
-     "voice": NAM, "pitch": "-10Hz", "rate": "-12%",
-     "tone": {"speed": "cham", "depth": "tram", "rasp": "hoi", "pause": "dai"}},
-    {"key": "cha", "label": "👨 Người cha trầm ấm", "desc": "nam trung niên, ấm, rõ, nhịp vừa",
-     "voice": NAM, "pitch": "-10Hz", "rate": "-12%", "tone": {"depth": "tram"}},
-    {"key": "demkhuya", "label": "🎙 Phát thanh viên đêm khuya", "desc": "nam, rất trầm, nhỏ nhẹ, đều, chậm",
-     "voice": NAM, "pitch": "-10Hz", "rate": "-12%",
-     "tone": {"speed": "cham", "loud": "nho", "depth": "sau", "stress": "deu", "pause": "dai"}},
-    {"key": "me", "label": "👩 Người mẹ dịu dàng", "desc": "nữ, nhẹ nhàng, thủ thỉ, chậm",
-     "voice": NU, "pitch": "-5Hz", "rate": "-10%", "tone": {"speed": "cham", "loud": "nho"}},
-    {"key": "ba", "label": "👵 Bà kể chuyện", "desc": "nữ lớn tuổi, trầm, hơi khàn, chậm, ngắt dài",
-     "voice": NU, "pitch": "-15Hz", "rate": "-14%",
-     "tone": {"speed": "cham", "depth": "tram", "rasp": "hoi", "pause": "dai"}},
-    {"key": "anh", "label": "🧑 Người anh tâm tình", "desc": "nam trẻ, to rõ, nhấn mạnh, ngắt gọn",
-     "voice": NAM, "pitch": "-4Hz", "rate": "-8%", "tone": {"loud": "lon", "stress": "manh", "pause": "ngan"}},
+VOICE_OPTIONS = [  # Google Chirp 3 HD voices; config topics.loiday.voice_options replaces these
+    {"key": "ongcu", "label": "👴 Ông cụ từng trải", "desc": "nam lớn tuổi, trầm khàn, chậm rãi, ngắt dài",
+     "engine": "google", "name": "Algenib", "tone": {"speed": "cham", "pause": "dai"}},
+    {"key": "cha", "label": "👨 Người cha trầm ấm", "desc": "nam trung niên, trầm, rõ, như người kể chuyện",
+     "engine": "google", "name": "Charon", "tone": {}},
+    {"key": "demkhuya", "label": "🎙 Phát thanh viên đêm khuya", "desc": "nam, truyền cảm, nhỏ nhẹ, đều, chậm",
+     "engine": "google", "name": "Rasalgethi",
+     "tone": {"speed": "cham", "loud": "nho", "depth": "tram", "stress": "deu", "pause": "dai"}},
+    {"key": "me", "label": "👩 Người mẹ dịu dàng", "desc": "nữ, dịu dàng, thủ thỉ, chậm",
+     "engine": "google", "name": "Vindemiatrix", "tone": {"speed": "cham", "loud": "nho"}},
+    {"key": "ba", "label": "👵 Bà kể chuyện", "desc": "nữ lớn tuổi, chín chắn, trầm, chậm, ngắt dài",
+     "engine": "google", "name": "Gacrux", "tone": {"speed": "cham", "depth": "tram", "pause": "dai"}},
+    {"key": "anh", "label": "🧑 Người anh tâm tình", "desc": "nam trẻ, thân thiện, to rõ, nhấn mạnh, ngắt gọn",
+     "engine": "google", "name": "Achird", "tone": {"loud": "lon", "stress": "manh", "pause": "ngan"}},
 ]
 VDRAFT_KEY = "voice_draft"   # {str(cid): {"voice": voice being tuned, "changed": [layers changed since listening]}}
 LAYER_KEYS = list(khuondoc.LAYERS)
@@ -2262,6 +2316,28 @@ def _kd_buttons() -> dict:
               [("♻️ Về mặc định", "kd:7")])
 
 
+GTTS_KEY = "google_tts_chars"   # {"YYYY-MM": characters sent to Google TTS} (free tier: 1 million / month)
+
+
+def _count_google_chars(n: int) -> None:
+    month = dt.date.today().strftime("%Y-%m")
+    with LOCK:
+        kv = DB_.kv_get(GTTS_KEY) or {}
+        kv[month] = int(kv.get(month, 0)) + int(n)
+        DB_.kv_set(GTTS_KEY, {k: v for k, v in kv.items() if k >= (dt.date.today() - dt.timedelta(days=62))
+                              .strftime("%Y-%m")})
+
+
+googletts.USAGE_HOOK = _count_google_chars
+
+
+def google_usage_line() -> str:
+    with LOCK:
+        n = int((DB_.kv_get(GTTS_KEY) or {}).get(dt.date.today().strftime("%Y-%m"), 0))
+    key = "" if googletts.available() else " ⚠️ chưa có GOOGLE_TTS_API_KEY (xem HUONG_DAN.md → Giọng Google)"
+    return f"☁️ Google TTS tháng này: {n:,} / 1,000,000 ký tự miễn phí (Chirp 3 HD){key}".replace(",", ".")
+
+
 def khuon_text(note: str = "") -> str:
     st = khuondoc.settings(wstyle(), wtweaks())
     v = wisdom_voice_default()
@@ -2272,7 +2348,8 @@ def khuon_text(note: str = "") -> str:
     edge = not v.get("engine")
     lines = ["🎙 <b>Khuôn đọc · Lời răn dạy</b> [KHUONDOC]" + ("" if st.get("enabled", True) else
                                                                 " — <b>đang tắt</b> (config loiday.style.enabled)"),
-             "Chỉ áp nhịp, ngắt, ngữ điệu và màu âm cho giọng đọc của kênh (không nhái giọng người khác).", "",
+             "Chỉ áp nhịp, ngắt, ngữ điệu và màu âm cho giọng đọc của kênh (không nhái giọng người khác). "
+             "Giọng đọc: Google Cloud Text-to-Speech (Chirp 3 HD).", "",
              f"🗣 Giọng: <b>{esc(voice_label(v))}</b>"]
     if edge:
         lines.append(f"🎚 Cao độ: <b>{ph[0]['pitch'] - int(e['head_pitch_up_hz']):+d}Hz</b>, vế đầu mỗi câu "
@@ -2281,7 +2358,10 @@ def khuon_text(note: str = "") -> str:
                      f"{st['intro_speed_syl_per_s']} / {st['speed_syl_per_s']} âm tiết/giây")
     else:
         lines.append(f"⏩ Tốc độ canh về {st['intro_speed_syl_per_s']} (2 câu đầu) / {st['speed_syl_per_s']} âm tiết/giây"
-                     " (giọng AI: cao độ theo mô tả giọng)")
+                     + (f" · cao độ chỉnh thêm <b>{int(st.get('pitch_shift_hz', 0)):+d}Hz</b>, vế đầu mỗi câu cao "
+                        f"hơn {int(e['head_pitch_up_hz'])}Hz — làm sau khi đọc (Google Chirp 3 HD không có nút cao độ)"
+                        if v.get("engine") == "google" else " (giọng AI: cao độ theo mô tả giọng)"))
+    lines += [google_usage_line()] if v.get("engine") == "google" else []
     lines += [f"⏸ Ngắt: giữa vế <b>{p['phrase']:.2f}s</b> · giữa câu <b>{p['sentence']:.2f}s</b> · trước câu kết "
               f"<b>{p['closing']:.2f}s</b>",
               f"🔈 Màu âm: {esc(str(st.get('timbre', '')))}; {st['loudness_lufs']:g} LUFS (LRA ≤ {st['lra']:g}); nhạc nền "
@@ -2580,7 +2660,7 @@ def wisdom_music_msg(cid: int, note: str = "") -> dict:
     lvl = float(a.get("music_db") or 0)
     music = esc(Path(a["music"]).stem) if a.get("music") else "không nhạc"
     n = len(music_tracks())
-    cap = (f"🎵 <b>#{cid} · Bước 5/5 – duyệt nhạc nền</b> [NHAC:{cid}] ({a.get('total', 0):.0f}s, giọng + nhạc đúng như "
+    cap = (f"🎵 <b>#{cid} · Bước 5/7 – duyệt nhạc nền</b> [NHAC:{cid}] ({a.get('total', 0):.0f}s, giọng + nhạc đúng như "
            f"video)\n🎵 Bài: <b>{music}</b>" + (f" · mức {lvl:+.0f} dB" if lvl else "") + f" · thư viện {n} bài\n"
            + (f"{note}\n" if note else "")
            + "\nKhông ưng: <b>🎵 Bài khác</b>, <b>📚 Chọn trong thư viện</b>, <b>🔇 Không nhạc</b>, <b>✍️ Mô tả nhạc</b> "
@@ -2631,7 +2711,7 @@ def approve_wisdom_music(cid: int, mid: int | None) -> dict:
         if not item or not is_wisdom(item["script"]) or item["status"] != "music_review":
             return reply(clear_buttons(mid), msg(f"#{cid} không ở bước duyệt nhạc nền."))
         DB_.update_content(cid, status="rendering")
-    return reply(clear_buttons(mid), msg(f"✅ Đã duyệt nhạc nền #{cid}. ⏳ Đang dựng video (1–3 phút)…"),
+    return reply(clear_buttons(mid), msg(f"✅ Đã duyệt nhạc nền #{cid}.\n\n{progress_text(cid, 'rendering')}"),
                  next_step={"action": "render", "id": cid})
 
 
@@ -2663,6 +2743,7 @@ def render_wisdom(cid: int) -> dict:
         cap = (f"🎞 <b>Video #{cid}</b> · {esc(sc['title'])} · {dur:.0f}s{drive_note}\n\n{esc(item['caption'])}")
         out = [media("video", path, cap, kb([("✅ Duyệt & đăng TikTok", f"va:{cid}")],
                                             [("🔁 Làm lại ảnh/chữ/giọng", f"vc:{cid}"), ("❌ Bỏ", f"vx:{cid}")]))]
+        out.append(msg(progress_text(cid, "video_review")))
         thumb = Path(path).parent / "thumbnail.jpg"
         if thumb.is_file():
             out.append(media("photo", thumb, f"🖼 <b>Ảnh bìa #{cid}</b>: “{esc(thumb_text(sc))}”\n"
@@ -3012,7 +3093,8 @@ def approve_script(cid: int, message_id: int | None) -> dict:
     if is_wisdom(item["script"]):
         saved = sync_drive()
         return reply(clear_buttons(message_id),
-                     msg(f"✅ Đã duyệt kịch bản #{cid}.{saved}\n🖼 <b>Bước 2/5 – ảnh nền:</b> đang tạo ảnh (≈ 20 giây)…"),
+                     msg(f"✅ Đã duyệt kịch bản #{cid}.{saved}\n\n{progress_text(cid, 'image_review')}\n\n"
+                         "🖼 <b>Bước 2/7 – ảnh nền:</b> đang tạo ảnh (≈ 20 giây)…"),
                      next_step={"action": "wimage", "id": cid})
     with LOCK:
         item = DB_.get_content(cid)
@@ -3176,8 +3258,9 @@ def approve_fonts(cid: int, mid: int | None) -> dict:
             sc = item["script"]
             sc.setdefault("wisdom", {})["style"] = wisdom_style()
             DB_.update_content(cid, status="voice_review", script=sc)
-            return reply(clear_buttons(mid), msg(f"✅ Đã duyệt chữ & phụ đề cho #{cid}.\n🎙 <b>Bước 4/5 – giọng đọc:</b> "
-                                                 "đang đọc thử (≈ 30 giây)…"),
+            return reply(clear_buttons(mid), msg(f"✅ Đã duyệt chữ & phụ đề cho #{cid}.\n\n"
+                                                 f"{progress_text(cid, 'voice_review')}\n\n🎙 <b>Bước 4/7 – giọng "
+                                                 "đọc:</b> đang đọc thử (≈ 30 giây)…"),
                          next_step={"action": "wvoice", "id": cid})
         DB_.update_content(cid, status="awaiting_clips")
     return reply(clear_buttons(mid), msg(f"✅ Đã duyệt chữ cho #{cid}."), clip_mode_msg(cid))
@@ -4448,7 +4531,7 @@ def publish_status(cid: int) -> dict:
 
 # ====================================================================== commands
 
-APP_VERSION = "21/12/2026 · giọng Microsoft lỗi từng đợt: giữ phần đã đọc, 🔄 Thử lại"
+APP_VERSION = "21/12/2026 · Lời răn dạy đọc bằng giọng Google Chirp 3 HD; 🧭 tiến độ 7 bước sau mỗi lần duyệt"
 
 
 def status_text() -> str:
@@ -4489,7 +4572,8 @@ def budget_text() -> str:
     for r in rep:
         lines.append(f"• {esc(r['label'])}: đã dùng <b>${r['spent']:.2f}</b> / hạn mức ${r['free'] + r['approved']:.2f} "
                      f"(miễn phí ${r['free']:.2f} + đã duyệt ${r['approved']:.2f})")
-    lines += ["", "Giọng đọc (edge-tts), ghép video (FFmpeg), clip Google Flow, Telegram, n8n: $0."]
+    lines += ["", "Giọng đọc chủ đề 1, 2 (edge-tts), ghép video (FFmpeg), clip Google Flow, Telegram, n8n: $0.",
+              google_usage_line() + " — vượt mức Google tính $30 / 1 triệu ký tự vào thẻ đã liên kết."]
     return "\n".join(lines)
 
 
@@ -4610,19 +4694,30 @@ RETRY_KEY = "retry_steps"   # {"next": n, "items": {n: the /continue step to run
 def tts_down_msg(e: "video.TTSUnavailable") -> dict:
     """edge-tts still failing after ~4 minutes of backoff: say so plainly, keep what was read, offer the same step
     again (the phrases already read are cached, so a retry only asks for the rest)."""
-    step = CURRENT_STEP.get()
     done = (f" — đã đọc xong <b>{e.done}/{e.total}</b> vế" if e.total else "")
-    text = ("⚠️ Dịch vụ giọng Microsoft đang trục trặc tạm thời" + done + ", bấm <b>🔄 Thử lại</b> sau vài phút "
-            "(bot giữ phần đã đọc).")
-    if not step:
+    text = (f"⚠️ Dịch vụ giọng {esc(getattr(e, 'service', 'Microsoft'))} đang trục trặc tạm thời" + done
+            + ", bấm <b>🔄 Thử lại</b> sau vài phút (bot giữ phần đã đọc).")
+    buttons = _retry_kb()
+    if not buttons:
         return msg(text.replace("bấm <b>🔄 Thử lại</b>", "bấm lại nút vừa rồi"))
+    return msg(text, buttons)
+
+
+def _retry_kb() -> dict | None:
+    step = CURRENT_STEP.get()
+    if not step:
+        return None
     with LOCK:
         kv = DB_.kv_get(RETRY_KEY) or {}
         n = int(kv.get("next", 1))
         items = {k: v for k, v in (kv.get("items") or {}).items() if int(k) > n - 20}
         items[str(n)] = step
         DB_.kv_set(RETRY_KEY, {"next": n + 1, "items": items})
-    return msg(text, kb([("🔄 Thử lại", f"rt:{n}")]))
+    return kb([("🔄 Thử lại", f"rt:{n}")])
+
+
+def google_refused_msg(e: Exception) -> dict:
+    return msg(f"⚠️ {esc(str(e))}\nSửa xong thì bấm <b>🔄 Thử lại</b> (bot giữ phần đã đọc).", _retry_kb())
 
 
 def retry_step(n: int, mid: int | None) -> dict:
@@ -4639,8 +4734,11 @@ def _safe(fn, *args) -> dict:
     except BudgetNeeded as b:
         return reply(budget_msg(b.request))
     except video.TTSUnavailable as e:
-        log.warning("edge-tts không phản hồi sau khi chờ: %s (%s/%s vế)", e.cause, e.done, e.total)
+        log.warning("%s TTS không phản hồi sau khi chờ: %s (%s/%s vế)", e.service, e.cause, e.done, e.total)
         return reply(tts_down_msg(e))
+    except googletts.GoogleTTSError as e:
+        log.warning("Google TTS từ chối: %s", e)
+        return reply(google_refused_msg(e))
     except HTTPException:
         raise
     except Exception as e:

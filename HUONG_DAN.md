@@ -36,7 +36,8 @@ flowchart TD
 | Hạng mục | Chi phí | Ghi chú |
 |---|---|---|
 | Google Flow (tạo clip AI 8 giây) | **$0** | Có lượt miễn phí mỗi ngày, đủ khoảng 4 clip. **Không có API miễn phí** nên bước này bạn bấm tay ~5 phút/ngày. Tự động hoá trang web Flow vi phạm điều khoản Google, dễ bị khoá tài khoản nên hệ thống không làm. |
-| Giọng đọc (edge-tts), ghép video (FFmpeg), phụ đề, n8n, Telegram | **$0** | |
+| Giọng đọc chủ đề 1, 2 (edge-tts), ghép video (FFmpeg), phụ đề, n8n, Telegram | **$0** | |
+| Giọng đọc chủ đề 3 (Google Cloud Text-to-Speech, Chirp 3 HD) | **$0** tới 1 triệu ký tự/tháng (≈ 1.000 video) | Cần bật thanh toán và khoá API (mục 3.4); vượt mức $30 / 1 triệu ký tự. |
 | Apify (quét đối thủ) | **$0** | Gói Free tặng ~5 USD/tháng, đủ dùng. |
 | **Claude API** | **~2–5 USD/tháng** | **Bắt buộc** — không có gói miễn phí. Phải nạp tối thiểu 5 USD. Bot sẽ **xin bạn duyệt** trước khi dùng. |
 | **VPS** | $0 (Oracle Free) hoặc ~4–6 USD/tháng | Xem Bước 4. |
@@ -85,6 +86,29 @@ Bạn cũng cần: 1 tài khoản Google (cho Google Flow), 1 thẻ Visa/Masterc
 
 ### 3.3 Pixabay (tuỳ chọn, miễn phí) — video dự phòng khi thiếu clip
 **pixabay.com/api/docs** → đăng nhập → kéo xuống phần *Parameters*, khoá nằm ở dòng `key`.
+
+### 3.4 Giọng Google — giọng đọc chủ đề 3 "Những lời răn dạy" (cần cho chủ đề 3; 1 triệu ký tự/tháng miễn phí)
+Chủ đề 3 đọc bằng **Google Cloud Text-to-Speech, giọng Chirp 3 HD** (chủ đề 1, 2 vẫn dùng giọng Microsoft miễn phí).
+Một video 60 giây ≈ 1.000 ký tự, nên 1 triệu ký tự miễn phí mỗi tháng ≈ 1.000 video; vượt mức thì $30 / 1 triệu ký tự.
+1. Vào **console.cloud.google.com** → đăng nhập Gmail → ô chọn dự án trên cùng → **New project** → đặt tên (vd
+   `tiktok-giong`) → **Create**, rồi chọn đúng dự án đó.
+2. **Bật thanh toán:** menu ☰ → **Billing** → **Link a billing account** → thêm thẻ. Google bắt buộc bước này kể cả khi
+   chỉ dùng phần miễn phí. Nên vào **Billing → Budgets & alerts** tạo ngân sách 1 USD để nhận email cảnh báo.
+3. **Bật API:** ô tìm kiếm trên cùng → gõ `Cloud Text-to-Speech API` → **Enable**.
+4. **Tạo khoá:** menu ☰ → **APIs & Services → Credentials** → **+ Create credentials → API key** → chép khoá
+   (bắt đầu bằng `AIza…`). Bấm **Edit API key** → **API restrictions → Restrict key** → chỉ chọn
+   **Cloud Text-to-Speech API** → **Save** (lộ khoá cũng chỉ dùng được cho đọc giọng).
+5. Lúc cài ở Bước 6, dán khoá khi được hỏi *Google Cloud Text-to-Speech API key*. Đã cài rồi thì trong Termius chạy
+   lệnh cập nhật, khi được hỏi khoá thì dán vào:
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/sinhtd1503-png/Claude--code-lab/main/deploy/install.sh | bash
+   ```
+   (Hoặc tự sửa: `cd /opt/tiktok-agent && nano .env` → dòng `GOOGLE_TTS_API_KEY=AIza…`, không dấu cách → Ctrl+O,
+   Enter, Ctrl+X → `bash deploy/install.sh`.)
+6. Kiểm tra: gõ `/giongdoc` → bấm **🔊 Nghe thử khuôn đọc**. Dòng *☁️ Google TTS tháng này* cho biết đã dùng bao nhiêu
+   ký tự. Nếu Google từ chối, bot báo rõ lý do (khoá sai / chưa bật thanh toán / chưa bật API / khoá bị giới hạn) kèm
+   nút **🔄 Thử lại** — sửa xong bấm là bot đọc tiếp, phần đã đọc được giữ lại. Google trục trặc tạm thời thì bot tự
+   chờ rồi thử lại (tới ~4 phút) trước khi báo.
 
 > Khoá TikTok làm ở Bước 8 (cần tên miền của VPS trước).
 
@@ -302,15 +326,18 @@ Mỗi lần bạn bấm **Duyệt kịch bản**, hệ thống cập nhật mộ
         khác**, hoặc mô tả **riêng từng phần**: **✍️ Tả font đầu / ✍️ Tả phụ đề / ✍️ Tả font kết** → **Trả lời** tin bot
         gửi bằng mô tả (vd *câu kết: font có chân trang nhã như lời đề tặng*; *phụ đề: chữ tròn vàng nhạt, to, có nền
         mờ, đặt cao hơn*) — chỉ phần đó đổi. Trả lời thẳng ảnh minh hoạ = mô tả cho cả 3 phần.
-     3. **🎙 Giọng đọc** (nghe riêng giọng). Không ưng → **🎛 Phương án giọng**:
-        - **Bước 1:** chọn 1 trong 6 phương án (👴 Ông cụ từng trải, 👨 Người cha trầm ấm, 🎙 Phát thanh viên đêm khuya,
-          👩 Người mẹ dịu dàng, 👵 Bà kể chuyện, 🧑 Người anh tâm tình, và các giọng mẫu đã có) → bot đọc thử ngay 2 câu
-          đầu của video.
+     3. **🎙 Giọng đọc** — giọng **Google Chirp 3 HD** (cần khoá ở mục 3.4), nghe riêng giọng. Không ưng →
+        **🎛 Phương án giọng**:
+        - **Bước 1:** chọn 1 trong 6 phương án — mỗi phương án là 1 giọng Google + mức các lớp sẵn: 👴 Ông cụ từng trải
+          (Algenib), 👨 Người cha trầm ấm (Charon), 🎙 Phát thanh viên đêm khuya (Rasalgethi), 👩 Người mẹ dịu dàng
+          (Vindemiatrix), 👵 Bà kể chuyện (Gacrux), 🧑 Người anh tâm tình (Achird), và các giọng mẫu đã có → bot đọc
+          thử ngay 2 câu đầu của video.
         - **Bước 2:** trên tin nghe thử có 6 hàng: ⏩ tốc độ · 🔊 độ lớn · 🎚 độ trầm · 🪵 độ khàn · 💥 nhấn giọng · ⏸ ngắt
           nghỉ (✅ = mức đang chọn). Bấm để đổi; chỉnh 2–3 lớp rồi bấm **🔊 Nghe thử ngay**.
         - **Bước 3:** ưng thì **✅ Dùng giọng này** (đọc lại video, giọng thành mặc định cho các video sau).
         - **😕 Vẫn chưa ưng** → **Trả lời** tin đó bằng mô tả giọng (vd *giọng ông cụ miền Bắc, khàn, chậm rãi như kể
-          chuyện cho cháu*; lời ngắn như *trầm hơn nữa, khàn* áp ngay, miễn phí), hoặc bằng **file ghi âm giọng mẫu**
+          chuyện cho cháu* — Claude chọn 1 trong 30 giọng Google + mức các lớp; lời ngắn như *trầm hơn nữa, khàn*,
+          *giọng nữ, chậm hơn* áp ngay, miễn phí), hoặc bằng **file ghi âm giọng mẫu**
           (người nói đã đồng ý) — hệ thống sao chép giọng đó (chạy trên VPS, miễn phí; xem `/giongmau`).
         Mọi giọng đều đọc theo **khuôn đọc** (từng vế 6–8 âm tiết, ngắt đều, 2 câu đầu chậm, -16 LUFS); chỉnh khuôn chung
         bằng `/giongdoc`. 6 phương án sửa được trong `config.yaml` → `topics.loiday.voice_options`.
@@ -322,6 +349,9 @@ Mỗi lần bạn bấm **Duyệt kịch bản**, hệ thống cập nhật mộ
      5. **✅ Duyệt nhạc & dựng video** → bot dựng video (ảnh zoom rất chậm + giọng + phụ đề + chữ ảnh bìa + câu kết) và
         gửi duyệt như thường. **🔁 Làm lại ảnh/chữ/giọng** để quay lại bước ảnh nền.
      Font, kiểu phụ đề và giọng đã chọn được nhớ cho các video chủ đề 3 sau.
+     Sau mỗi lần duyệt (kịch bản, ảnh, chữ, **giọng**, nhạc) và khi gửi video, bot gửi kèm **🧭 Tiến độ video** 7 bước:
+     ✅ đã xong · 👉 đang chờ bạn (ghi rõ cần bấm gì) · ⏳ bot đang làm · ⬜ còn phải làm — vd sau khi duyệt giọng:
+     *✅ Kịch bản · ✅ Ảnh nền · ✅ Chữ & phụ đề · ✅ Giọng đọc · 👉 Nhạc nền · ⬜ Video · ⬜ Đăng TikTok*.
    Gõ nhanh: `/kichban 1`, `/kichban 2`, `/kichban 3`. Không muốn bị hỏi: đặt `topics: ask: false` (luôn chủ đề 1).
    **✍️ Tự nhập kịch bản (cả 3 chủ đề):** ở tin kịch bản bấm **✍️ Tự nhập kịch bản** (chủ đề 3: **✍️ Tự nhập lời
    đọc**) → bot gửi kịch bản hiện tại trong khung để chép (mọi tin đều trả lời được) → sửa hoặc soạn mới → **Trả lời**

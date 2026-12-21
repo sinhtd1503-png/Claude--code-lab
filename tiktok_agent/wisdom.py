@@ -205,7 +205,7 @@ def voice_track(script: dict, voice: dict, workdir: Path, model: str = "gemini-2
 # Gemini TTS prebuilt voices and their character (from Google's voice list); all speak Vietnamese
 GEMINI_VOICES = {
     "Charon": "nam, trầm, rõ ràng, như người kể chuyện", "Algenib": "nam, trầm khàn, từng trải",
-    "Gacrux": "nam/nữ trung niên, chín chắn, điềm đạm", "Iapetus": "nam, rõ ràng, ấm", "Orus": "nam, chắc, vững vàng",
+    "Gacrux": "nữ trung niên, chín chắn, điềm đạm", "Iapetus": "nam, rõ ràng, ấm", "Orus": "nam, chắc, vững vàng",
     "Alnilam": "nam, chắc chắn, nghiêm", "Rasalgethi": "nam, truyền cảm, như phát thanh viên",
     "Umbriel": "nam, thoải mái, nhẹ nhàng", "Schedar": "nam, đều đặn, bình tĩnh", "Achird": "nam, thân thiện",
     "Fenrir": "nam, sôi nổi", "Puck": "nam trẻ, vui tươi", "Enceladus": "nam, thì thầm, nhiều hơi thở",
@@ -225,6 +225,24 @@ class GeminiVoicePick(BaseModel):
                                       "accent, like a wise elderly man, deep warm voice, slow, gentle pauses'")
     tone: ToneLevels = Field(default_factory=ToneLevels, description="Mức của từng lớp giọng")
     note_vi: str = Field(description="Đã chọn giọng thế nào, 1 câu tiếng Việt")
+
+
+class GoogleVoicePick(BaseModel):
+    name: GeminiVoiceName = Field(description="Giọng Google Chirp 3 HD hợp nhất với mô tả (tuổi, nam/nữ, chất giọng)")
+    tone: ToneLevels = Field(default_factory=ToneLevels, description="Mức của từng lớp giọng")
+    note_vi: str = Field(description="Đã chọn giọng thế nào, 1 câu tiếng Việt")
+
+
+def design_google_voice(desc: str, current: dict) -> GoogleVoicePick:
+    """The owner's description → a Google Chirp 3 HD voice + the level of every tone layer. Chirp 3 HD takes no
+    reading instructions: the character comes from the voice, the rest from the layers."""
+    system = ("Bạn chọn giọng đọc tiếng Việt cho video TikTok 'Những lời răn dạy' trong danh mục giọng Google Chirp 3 "
+              "HD (giọng nào cũng đọc được tiếng Việt): chọn MỘT giọng có giới tính, tuổi và chất giọng gần mô tả nhất. "
+              "Giọng không nhận chỉ dẫn cách đọc, nên tốc độ, độ trầm, độ khàn, nhấn giọng, ngắt nghỉ, độ lớn phải thể "
+              "hiện qua các lớp. " + TONE_RULE)
+    user = (f"Danh mục giọng: {json.dumps(GEMINI_VOICES, ensure_ascii=False)}\nGiọng hiện tại: "
+            f"{json.dumps(current, ensure_ascii=False)}\nMô tả của chủ kênh:\n<desc>\n{desc}\n</desc>")
+    return _parse(system, user, GoogleVoicePick, effort="low", max_tokens=800)
 
 
 def design_voice(desc: str, current: dict) -> GeminiVoicePick:

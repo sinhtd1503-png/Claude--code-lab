@@ -564,7 +564,7 @@ def read(lines: list[str], voice: dict, workdir: Path, style: dict | None = None
             got = _read_unit(unit, phrases, synth, store, workdir, engine, s, calls)
         except TTSUnavailable as e:
             done = sum(1 for k in range(len(phrases)) if k in raws)
-            raise TTSUnavailable(e.cause, done, len(phrases)) from e
+            raise TTSUnavailable(e.cause, done, len(phrases), e.service) from e
         raws.update(got)
     store.finish(prune=cache is None)
     parts = []
@@ -607,6 +607,8 @@ def read(lines: list[str], voice: dict, workdir: Path, style: dict | None = None
                 p["words"] = [{**w, "start": w["start"] * r, "end": w["end"] * r} for w in p["words"]]
     # stress: the opening phrase of each sentence a little louder (and higher, for voices without a pitch knob)
     g, up = float(s.get("head_gain_db", 0.0)), float(s.get("head_semitones", 0.0))
+    if engine == "google":  # no pitch knob: the opening phrase raised like edge-tts's +N Hz (0 / 8 / 16 by stress)
+        up = _hz_semitones(s, int(s["edge"]["head_pitch_up_hz"]))
     for ph, p in zip(phrases, parts):
         if ph["head"] and (g or (up and engine != "edge")):
             x = _pitch(p["x"], up) if up and engine != "edge" else p["x"]
@@ -649,7 +651,8 @@ def read(lines: list[str], voice: dict, workdir: Path, style: dict | None = None
     shift = pitch_correction(raw, words_out, s, voice) if engine == "edge" else 0.0
     out = workdir / "narration.mp3"
     natural = engine == "clone" and not s["clone"].get("eq", False)
-    loud = polish(raw, out, s, shift + float(s.get("tone_semitones", 0.0)), natural=natural)
+    tweak = _hz_semitones(s, int(s.get("pitch_shift_hz", 0))) if engine == "google" else 0.0  # /giongdoc cao độ
+    loud = polish(raw, out, s, shift + float(s.get("tone_semitones", 0.0)) + tweak, natural=natural)
     raw.unlink(missing_ok=True)
     dur = _duration(out)
     scenes = [{"start": a, "end": b} for _, (a, b) in sorted(sent_span.items())]
@@ -715,6 +718,15 @@ def _default_synth(engine: str, voice: dict, s: dict, model: str) -> Synth:
                                  str((s.get("clone") or {}).get("precision") or "fp32"))
             return f, []
         return clone
+    if engine == "google":
+        from . import googletts
+
+        def ggl(ph: dict, out: Path):
+            f = out.with_suffix(".wav")
+            googletts.synth(_tts_text(ph["text"]), str(voice.get("name") or googletts.DEFAULT), f,
+                            rate=1 + int(ph["rate"]) / 100)
+            return f, []
+        return ggl
     if engine == "gemini":
         from . import wisdom
 
@@ -805,6 +817,12 @@ def elevenlabs_tts(text: str, voice: dict, s: dict, out: Path) -> float:
 
 
 # ---------------------------------------------------------------- pitch + polish
+
+def _hz_semitones(s: dict, hz: int) -> float:
+    """An edge-tts style "+N Hz" as semitones around the template's median pitch (for voices without a pitch knob)."""
+    base = float(s["pitch_hz_median"])
+    return 12 * math.log2(max(30.0, base + hz) / base) if hz else 0.0
+
 
 def pitch_correction(path: Path, words: list[dict], s: dict, voice: dict) -> float:
     """Semitones to move the median pitch to `pitch_hz_median` (default male edge voice only; ±2, small drifts

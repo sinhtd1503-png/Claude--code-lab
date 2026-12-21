@@ -282,36 +282,31 @@ topics:
       lived a long life; calm and unhurried, short phrases, gentle pauses, each phrase opening slightly higher and
       settling down at its end.
     elevenlabs_usd_per_min: 0.15    # ước tính chi phí ElevenLabs cho 1 phút lời đọc
-    voice: {voice: "vi-VN-NamMinhNeural", pitch: "-10Hz", rate: "-12%"}   # giọng đọc mặc định (trầm ấm)
+    # GIỌNG ĐỌC: Google Cloud Text-to-Speech, giọng Chirp 3 HD (cần GOOGLE_TTS_API_KEY trong .env; miễn phí 1 triệu
+    # ký tự/tháng, sau đó $30/1 triệu — 1 video 60 giây ≈ 1.000 ký tự). name = 1 trong 30 giọng Chirp 3 HD
+    # (Charon, Algenib, Rasalgethi, Vindemiatrix, Gacrux, Achird, Sulafat, Kore, Puck…), giọng nào cũng đọc tiếng Việt.
+    voice: {engine: google, name: Charon}   # giọng đọc mặc định
     # 🎛 PHƯƠNG ÁN GIỌNG (bước giọng đọc → 🎛 Phương án giọng, hoặc /giongdoc): chọn 1 phương án → chỉnh từng lớp →
     # nghe thử → dùng. Lớp (tone) và các mức: speed cham/vua/nhanh · loud nho/vua/lon · depth cao/vua/tram/sau ·
     # rasp trong/hoi/khan · stress deu/vua/manh · pause ngan/vua/dai (lớp không ghi = vua / trong)
     voice_options:
-      - {key: ongcu, label: "👴 Ông cụ từng trải", desc: "nam lớn tuổi, chậm rãi, trầm, hơi khàn, ngắt dài",
-         voice: "vi-VN-NamMinhNeural", pitch: "-10Hz", rate: "-12%",
-         tone: {speed: cham, depth: tram, rasp: hoi, pause: dai}}
-      - {key: cha, label: "👨 Người cha trầm ấm", desc: "nam trung niên, ấm, rõ, nhịp vừa",
-         voice: "vi-VN-NamMinhNeural", pitch: "-10Hz", rate: "-12%", tone: {depth: tram}}
-      - {key: demkhuya, label: "🎙 Phát thanh viên đêm khuya", desc: "nam, rất trầm, nhỏ nhẹ, đều, chậm",
-         voice: "vi-VN-NamMinhNeural", pitch: "-10Hz", rate: "-12%",
-         tone: {speed: cham, loud: nho, depth: sau, stress: deu, pause: dai}}
-      - {key: me, label: "👩 Người mẹ dịu dàng", desc: "nữ, nhẹ nhàng, thủ thỉ, chậm",
-         voice: "vi-VN-HoaiMyNeural", pitch: "-5Hz", rate: "-10%", tone: {speed: cham, loud: nho}}
-      - {key: ba, label: "👵 Bà kể chuyện", desc: "nữ lớn tuổi, trầm, hơi khàn, chậm, ngắt dài",
-         voice: "vi-VN-HoaiMyNeural", pitch: "-15Hz", rate: "-14%",
-         tone: {speed: cham, depth: tram, rasp: hoi, pause: dai}}
-      - {key: anh, label: "🧑 Người anh tâm tình", desc: "nam trẻ, to rõ, nhấn mạnh, ngắt gọn",
-         voice: "vi-VN-NamMinhNeural", pitch: "-4Hz", rate: "-8%", tone: {loud: lon, stress: manh, pause: ngan}}
-    voices:                   # nút "🎙 Giọng khác" xoay vòng các giọng này
-      - {label: "Nam trầm ấm", voice: "vi-VN-NamMinhNeural", pitch: "-10Hz", rate: "-12%"}
-      - {label: "Nam sâu lắng, chậm rãi", voice: "vi-VN-NamMinhNeural", pitch: "-20Hz", rate: "-18%"}
-      - {label: "Nữ dịu dàng", voice: "vi-VN-HoaiMyNeural", pitch: "-5Hz", rate: "-10%"}
-      - {label: "Nữ trầm ấm", voice: "vi-VN-HoaiMyNeural", pitch: "-15Hz", rate: "-14%"}
-      # Giọng AI Gemini (chỉ hiện khi có GEMINI_API_KEY): giọng gốc + chỉ dẫn cách đọc
-      - {label: "AI – Ông cụ kể chuyện", engine: gemini, name: "Algenib",
-         style: "Read in Vietnamese with a Northern accent, like a wise elderly grandfather telling his grandchildren a life lesson, deep warm slightly husky voice, slow, gentle pauses"}
-      - {label: "AI – Người mẹ dịu dàng", engine: gemini, name: "Vindemiatrix",
-         style: "Read in Vietnamese with a Northern accent, like a gentle loving mother speaking softly at night, warm, calm, slow, tender"}
+      - {key: ongcu, label: "👴 Ông cụ từng trải", desc: "nam lớn tuổi, trầm khàn, chậm rãi, ngắt dài",
+         engine: google, name: Algenib, tone: {speed: cham, pause: dai}}
+      - {key: cha, label: "👨 Người cha trầm ấm", desc: "nam trung niên, trầm, rõ, như người kể chuyện",
+         engine: google, name: Charon, tone: {}}
+      - {key: demkhuya, label: "🎙 Phát thanh viên đêm khuya", desc: "nam, truyền cảm, nhỏ nhẹ, đều, chậm",
+         engine: google, name: Rasalgethi, tone: {speed: cham, loud: nho, depth: tram, stress: deu, pause: dai}}
+      - {key: me, label: "👩 Người mẹ dịu dàng", desc: "nữ, dịu dàng, thủ thỉ, chậm",
+         engine: google, name: Vindemiatrix, tone: {speed: cham, loud: nho}}
+      - {key: ba, label: "👵 Bà kể chuyện", desc: "nữ lớn tuổi, chín chắn, trầm, chậm, ngắt dài",
+         engine: google, name: Gacrux, tone: {speed: cham, depth: tram, pause: dai}}
+      - {key: anh, label: "🧑 Người anh tâm tình", desc: "nam trẻ, thân thiện, to rõ, nhấn mạnh, ngắt gọn",
+         engine: google, name: Achird, tone: {loud: lon, stress: manh, pause: ngan}}
+    voices:                   # nút "🎙 Giọng khác" (tin cũ) xoay vòng các giọng này
+      - {label: "Google – Charon (nam, trầm, kể chuyện)", engine: google, name: Charon}
+      - {label: "Google – Algenib (nam, trầm khàn)", engine: google, name: Algenib}
+      - {label: "Google – Vindemiatrix (nữ, dịu dàng)", engine: google, name: Vindemiatrix}
+      - {label: "Google – Sulafat (nữ, ấm áp)", engine: google, name: Sulafat}
       # Giọng ElevenLabs (chỉ hiện khi có ELEVENLABS_API_KEY): style trống = dùng voice_en ở trên; có voice_id
       # (hoặc ELEVENLABS_VOICE_ID) thì đọc bằng giọng đó, không có thì tạo giọng 1 lần từ mô tả rồi nhớ lại
       - {label: "AI – ElevenLabs theo khuôn", engine: elevenlabs, style: ""}

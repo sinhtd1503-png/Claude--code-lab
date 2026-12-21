@@ -237,7 +237,7 @@ def test_reply_at_voice_step():
     cid = W.DB_.create_content({"topic": "loiday", "target_sec": 30})
     W.DB_.update_content(cid, script=sc, status="voice_review")
     r = W.receive_audio({"file_id": str(SRC), "file_size": 1000, "file_name": "a.mp3", "kind": "audio",
-                         "reply_to_text": f"🎙 #{cid} · Bước 4/5 – duyệt giọng đọc [GIONGDOC:{cid}]"})
+                         "reply_to_text": f"🎙 #{cid} · Bước 4/7 – duyệt giọng đọc [GIONGDOC:{cid}]"})
     vid = [b for b in buttons(r) if b.startswith("gk:")][0].split(":")[1]
     check(not list((DATA / "music").glob("*")) if (DATA / "music").exists() else True,
           "trả lời tin giọng đọc bằng file → là giọng mẫu, không bị lấy làm nhạc nền")
@@ -261,7 +261,7 @@ def test_delete_and_missing_model():
     vid = next(k for k, v in W.samples().items() if v.get("status") == "ready")
     W.use_sample(int(vid), None)
     W.delete_sample(int(vid), None)
-    check(vid not in W.samples() and W.wisdom_voice_default().get("engine") is None,
+    check(vid not in W.samples() and W.wisdom_voice_default().get("engine") == "google",
           "xoá giọng mẫu đang dùng → về giọng mặc định")
     orig = voiceclone.available
     voiceclone.available = lambda: False
@@ -269,7 +269,7 @@ def test_delete_and_missing_model():
         r = W.receive_audio({"file_id": str(SRC), "file_size": 1000, "kind": "voice"})
         v2 = [b for b in buttons(r) if b.startswith("gk:")][0].split(":")[1]
         r = cont(W.consent_sample(int(v2), None)["next"])
-        check("chưa cài mô hình" in text(r) and W.wisdom_voice_default().get("engine") is None,
+        check("chưa cài mô hình" in text(r) and W.wisdom_voice_default().get("engine") == "google",
               "VPS chưa cài VieNeu → báo cập nhật, không đổi giọng")
     finally:
         voiceclone.available = orig
